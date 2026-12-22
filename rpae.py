@@ -11,6 +11,13 @@ dmin_col = 125
 k= 120
 i = 0.02
 
+#Perdas de carga fixas em equipamentos de águas (m.c.a)
+#20 kPa cada = 2.04 m.c.a, valores correntes do Manual de Redes Prediais da ERSARA (2025), Tabela 5.8
+#Se o fabricante ou a entidade gestora indicar outro valor, alterar aqui
+
+PERDA_CONTADOR = 2.04
+PERDA_TERMOACUMULADOR = 2.04
+
 #Caudal acumulado de cálculo segundo via gráfica do regulamento para um nível de conforto médio, da fig.51 pág.75 de Manual
 
 

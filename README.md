@@ -134,7 +134,21 @@ Exemplo: `A-CONTADOR` → `A.1-A` → `LV-A.1`. O último é o ramal do lavatór
 
 **Perda no tubo:** `JxL = 1,5 × J × L`. O fator 1,5 junta 50% para perdas localizadas.
 
-**Perda acumulada:** soma das perdas desde a origem da rede até ao troço.
+**Perdas fixas em equipamentos**
+
+| Equipamento | Perda | Constante no `rpae.py` |
+|---|---|---|
+| Contador | 2,04 m.c.a (20 kPa) | `PERDA_CONTADOR` |
+| Termoacumulador | 2,04 m.c.a (20 kPa) | `PERDA_TERMOACUMULADOR` |
+
+São valores correntes. Se o fabricante ou a entidade gestora indicar outros, alterar no início do `rpae.py` e correr outra vez o script 2.
+
+**Perda acumulada (`Jacumulado`):** soma de todas as perdas desde o contador até ao troço.
+
+- Rede `AF`: contador + troços da AF
+- Rede `AQ`: contador + troços da AF até ao termoacumulador + termoacumulador + troços da AQ
+
+O script descobre sozinho que troço da AF alimenta cada termoacumulador, pelas ligações do modelo.
 
 As fórmulas estão no ficheiro `rpae.py`.
 
@@ -163,7 +177,7 @@ Grava o ficheiro `Calculo_Aguas.xlsx`, substituindo o anterior. O modelo tem de 
 
 **Pressão verificada** = pressão disponível − (perda acumulada + diferença de cota)
 
-A diferença de cota é a cota do piso menos a cota de abastecimento, mais 2 m para a altura do dispositivo.
+A perda acumulada já inclui o contador e, na água quente, a rede AF e o termoacumulador. A diferença de cota é a cota do piso menos a cota de abastecimento, mais 2 m para a altura do dispositivo.
 
 ## Problemas frequentes
 
@@ -176,14 +190,16 @@ A diferença de cota é a cota do piso menos a cota de abastecimento, mais 2 m p
 | Troços com nomes estranhos na AF | Falta marcar `Contador` ou `No Principal` |
 | Caudal errado | Conector do aparelho em *Fixture Units* ou com caudal 0 |
 | `não tem tipo de ... mm` | Criar esse diâmetro na família da válvula |
+| `Não foi encontrada a rede AF que alimenta o termoacumulador` | Ligar a entrada de água fria do termoacumulador a uma rede `AF` |
 | O script 4 falha no início | Faltam os parâmetros em *Project Information* |
 
 Para anular um script, usar Ctrl+Z no Revit.
 
 ## Limitações conhecidas
 
-- **Pressão da rede AQ no Excel:** não inclui as perdas da rede AF até ao termoacumulador. O valor é otimista e tem de ser verificado à parte.
-- **Coluna `JxL` no Excel:** num troço com vários tubos, mostra só o valor do primeiro. O `Jacumulado` está correto.
+- **Curvas, tês e válvulas:** as perdas localizadas são estimadas em 50% das contínuas, e não peça a peça. Em percursos curtos com muitas curvas podem ser superiores.
+- **Outros equipamentos:** válvulas redutoras, filtros ou tratamento de água não estão incluídos.
+- **Produção de água quente:** só são reconhecidos aparelhos com `Termoacumulador` no nome do tipo.
 - **Pressão mínima:** o Excel calcula a pressão, mas não avisa se for insuficiente.
 - **Dim Esgotos:** a velocidade, a tensão de arrastamento e o h/D saem errados por um problema de unidades. O script pode também parar com erro nos acessórios. Está por corrigir.
 - Os botões `Dim Aguas` e `Relatorio Aguas`, sem número, são versões antigas. Não usar.

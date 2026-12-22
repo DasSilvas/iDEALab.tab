@@ -137,26 +137,22 @@ def consolidar_output(output_list):
 # CALCULAR J ACUMULADO
 # ============================================================
 
-def calcular_jacumulado(output_list):
+def calcular_jacumulado(output_list, perda_inicial=0.0):
 
     """
-    Calcula o JxL acumulado desde jusante para montante.
+    Calcula a perda acumulada desde a origem da rede até cada
+    troço. Os troços têm o nome jusante-montante.
+
+    perda_inicial: perda antes do primeiro troço da rede
+    (contador, ou rede AF + termoacumulador na rede AQ).
 
     Exemplo:
 
-        A-B
-         |
-        B-C
-         |
-        C-D
+        A-CONTADOR = perda_inicial + JxL A-CONTADOR
 
-    Resultado:
+        B-A = JxL B-A + J acumulado A-CONTADOR
 
-        C-D = JxL C-D
-
-        B-C = JxL B-C + J acumulado C-D
-
-        A-B = JxL A-B + J acumulado B-C
+        LV-B = JxL LV-B + J acumulado B-A
     """
 
     output_processado = []
@@ -282,7 +278,121 @@ def calcular_jacumulado(output_list):
                         mudancas = True
 
 
+    # --------------------------------------------------------
+    # Somar a perda antes do primeiro troço
+    # --------------------------------------------------------
+
+    for item in output_processado:
+
+        item["Jacumulado (m.c.a)"] = round(
+            item["Jacumulado (m.c.a)"] + perda_inicial,
+            2
+        )
+
+
     return output_processado
+
+
+# ============================================================
+# LIGAÇÃO ENTRE A REDE AQ E A REDE AF
+# ============================================================
+
+def tubo_ligado(conector):
+
+    """
+    Devolve o primeiro tubo ligado a um conector, saltando
+    curvas e reduções.
+    """
+
+    vistos = [conector.Owner.Id]
+
+    fila = [
+        ref.Owner for ref in conector.AllRefs
+    ]
+
+    while fila:
+
+        atual = fila.pop(0)
+
+        if atual.Id in vistos or atual.Category is None:
+            continue
+
+        vistos.append(atual.Id)
+
+        if atual.Category.Id == ElementId(cat.PIPES):
+            return atual
+
+        if atual.Category.Id == ElementId(cat.PIPE_FITTINGS):
+
+            bocas = list(
+                atual.MEPModel.ConnectorManager.Connectors
+            )
+
+            if len(bocas) == 2:
+
+                for boca in bocas:
+
+                    for ref in boca.AllRefs:
+
+                        fila.append(ref.Owner)
+
+    return None
+
+
+def origem_das_redes_aq(doc):
+
+    """
+    Para cada rede AQ, devolve a rede AF e o troço que alimentam
+    o seu termoacumulador: rede AQ -> (rede AF, troço AF)
+    """
+
+    origens = {}
+
+    for aparelho in rvt.get_elements_bycategory(
+        doc,
+        cat.PLUMBING_FIXTURES
+    ):
+
+        if "termoacumulador" not in aparelho.Name.lower():
+            continue
+
+        redes_aq = []
+        alimentacao = None
+
+        for conector in (
+            aparelho.MEPModel.ConnectorManager.Connectors
+        ):
+
+            if (
+                conector.Domain != Domain.DomainPiping
+                or conector.MEPSystem is None
+            ):
+                continue
+
+            nome = conector.MEPSystem.Name
+
+            if nome.startswith("AQ"):
+
+                redes_aq.append(nome)
+
+            elif nome.startswith("AF"):
+
+                tubo = tubo_ligado(conector)
+
+                if tubo is not None:
+
+                    alimentacao = (
+                        nome,
+                        tubo.LookupParameter("Troço").AsString()
+                    )
+
+        for nome in redes_aq:
+
+            if alimentacao is not None:
+
+                origens[nome] = alimentacao
+
+    return origens
 
 
 # ============================================================
@@ -414,9 +524,20 @@ try:
 
     # ========================================================
     # PROCESSAR CADA REDE
+    #
+    # Primeiro as redes AF: a perda inicial de cada rede AQ
+    # depende da perda na AF até ao termoacumulador.
     # ========================================================
 
-    for rede, elementos_rede in redes.items():
+    origens_aq = origem_das_redes_aq(doc)
+
+    for rede, elementos_rede in sorted(
+        redes.items(),
+        key=lambda r: (
+            r[0].startswith("AQ"),
+            r[0]
+        )
+    ):
 
 
         # ----------------------------------------------------
@@ -605,8 +726,58 @@ try:
         # 5. CALCULAR J ACUMULADO
         # ----------------------------------------------------
 
+        # Perda antes do primeiro troço:
+        #
+        # AF: contador
+        # AQ: perda na AF até ao termoacumulador (já com o
+        #     contador) + termoacumulador
+
+        if rede.startswith("AF"):
+
+            perda_inicial = rpae.PERDA_CONTADOR
+
+        else:
+
+            if rede not in origens_aq:
+
+                raise Exception(
+                    "Não foi encontrada a rede AF que alimenta "
+                    "o termoacumulador da rede {}".format(rede)
+                )
+
+            rede_af, troco_af = origens_aq[rede]
+
+            perda_af = [
+                item["Jacumulado (m.c.a)"]
+                for item in output_por_rede.get(rede_af, [])
+                if item["Troço"] == troco_af
+            ]
+
+            if not perda_af:
+
+                raise Exception(
+                    "Não foi encontrado o troço {} da rede {}, que "
+                    "alimenta a rede {}".format(
+                        troco_af,
+                        rede_af,
+                        rede
+                    )
+                )
+
+            perda_inicial = (
+                perda_af[0] + rpae.PERDA_TERMOACUMULADOR
+            )
+
+        print(
+            "{}: perda antes do primeiro troço = {:.2f} m.c.a".format(
+                rede,
+                perda_inicial
+            )
+        )
+
         output_jacumulado = calcular_jacumulado(
-            output_consolidado
+            output_consolidado,
+            perda_inicial
         )
 
 

@@ -94,17 +94,21 @@ def consolidar_output(output_list):
         else:
 
             # Duplicado encontrado:
-            # apenas somar o comprimento
+            # somar o comprimento e o JxL de cada tubo
 
             trocos_consolidados[troco]["Ltroço (m)"] += (
                 item["Ltroço (m)"]
+            )
+
+            trocos_consolidados[troco]["JxL (m.c.a)"] += (
+                item["JxL (m.c.a)"]
             )
 
     # --------------------------------------------------------
     # IMPORTANTE:
     #
     # NÃO recalcular J
-    # NÃO recalcular JxL
+    # NÃO recalcular JxL (só somar os tubos do troço)
     # NÃO recalcular J acumulado
     #
     # Estes valores já foram calculados no script
@@ -117,6 +121,11 @@ def consolidar_output(output_list):
 
         dados["Ltroço (m)"] = round(
             dados["Ltroço (m)"],
+            2
+        )
+
+        dados["JxL (m.c.a)"] = round(
+            dados["JxL (m.c.a)"],
             2
         )
 
@@ -464,7 +473,8 @@ for nome_rede, elementos_rede in redes.items():
     # ========================================================
     # PRESSÕES
     #
-    # J acumulado já vem do Revit.
+    # J acumulado já vem do Revit, com o contador e, nas redes
+    # AQ, com a rede AF e o termoacumulador.
     # Apenas usamos esse valor para a verificação.
     # ========================================================
 
@@ -651,93 +661,6 @@ for piso, redes_piso in sorted(
 
 
     row_offset = 0
-
-
-    # ========================================================
-    # CASO EXISTAM AF E AQ NO MESMO PISO
-    # ========================================================
-
-    if (
-        "AF" in redes_piso
-        and
-        "AQ" in redes_piso
-    ):
-
-        dados_af = redes_piso["AF"]
-
-        dados_aq = redes_piso["AQ"]
-
-
-        # ----------------------------------------------------
-        # Troço AF que começa por "AQS"
-        # ----------------------------------------------------
-
-        troco_af_aqs = next(
-
-            (
-                r
-                for r in dados_af
-                if r.get(
-                    "Troço",
-                    ""
-                ).startswith("AQS")
-            ),
-
-            None
-
-        )
-
-
-        if troco_af_aqs:
-
-            jacumulado_af_aqs = (
-                troco_af_aqs.get(
-                    "Jacumulado (m.c.a)",
-                    0
-                )
-            )
-
-
-            # ------------------------------------------------
-            # Somar o J acumulado da AF-AQS à AQ
-            # ------------------------------------------------
-
-            for r in dados_aq:
-
-                r[
-                    "Jacumulado (m.c.a)"
-                ] += jacumulado_af_aqs
-
-
-                # --------------------------------------------
-                # Atualizar pressão verificada
-                # --------------------------------------------
-
-                r[
-                    "Pressão verificada (m.c.a)"
-                ] = (
-
-                    r.get(
-                        "Pressão de abastecimento (m.c.a)",
-                        0
-                    )
-
-                    -
-
-                    (
-                        r[
-                            "Jacumulado (m.c.a)"
-                        ]
-
-                        +
-
-                        r.get(
-                            "Diferença de cota (m)",
-                            0
-                        )
-                    )
-
-                )
 
 
     # ========================================================
