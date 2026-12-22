@@ -364,12 +364,15 @@ try:
         or p.elemento.LookupParameter(
             "Nr Dispositivos"
         ).AsDouble() < 1
+        or p.elemento.LookupParameter(
+            "Qacumulado"
+        ).AsDouble() <= 0
     ]
 
     if por_preparar:
 
         raise Exception(
-            "{} tubos sem Troço ou sem Nr Dispositivos. "
+            "{} tubos sem Troço, Nr Dispositivos ou Qacumulado. "
             "Correr primeiro o script 1-Geral Nomenclatura "
             "e verificar as ligações.".format(
                 len(por_preparar)
@@ -430,7 +433,7 @@ try:
 
 
         # ----------------------------------------------------
-        # 2. NÚMERO DE DISPOSITIVOS
+        # 2. NÚMERO DE DISPOSITIVOS E CAUDAL ACUMULADO
         #
         # JÁ EXISTENTE NO REVIT (script "1-Geral Nomenclatura")
         # ----------------------------------------------------
@@ -440,6 +443,12 @@ try:
             p.dispositivos = int(
                 p.elemento.LookupParameter(
                     "Nr Dispositivos"
+                ).AsDouble()
+            )
+
+            p.caudal_acumulado = (
+                p.elemento.LookupParameter(
+                    "Qacumulado"
                 ).AsDouble()
             )
 

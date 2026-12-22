@@ -291,6 +291,19 @@ for nome_rede, elementos_rede in redes.items():
 
 
         # ----------------------------------------------------
+        # Caudal acumulado
+        #
+        # JÁ EXISTENTE NO REVIT (script "1-Geral Nomenclatura")
+        # ----------------------------------------------------
+
+        c.caudal_acumulado = (
+            c.elemento.LookupParameter(
+                "Qacumulado"
+            ).AsDouble()
+        )
+
+
+        # ----------------------------------------------------
         # Q cálculo
         #
         # JÁ EXISTENTE NO REVIT

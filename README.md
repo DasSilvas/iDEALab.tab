@@ -1,0 +1,208 @@
+# iDEALab.tab
+
+Separador pyRevit para projetos de engenharia: estruturas, águas, esgotos e utilitários.
+
+Este guia explica os **scripts de dimensionamento de águas** (painel `RPAE`, menu `Aguas`).
+
+> Os scripts são uma ajuda ao cálculo. A verificação dos resultados e a responsabilidade do projeto são sempre do projetista.
+
+## Resumo rápido
+
+| Botão | O que faz | Altera |
+|---|---|---|
+| **1-Geral Nomenclatura** | Dá nome aos troços, conta dispositivos e soma caudais | Parâmetros |
+| **2-Cálculo Águas** | Calcula caudal, diâmetro, velocidade e perdas de carga | Parâmetros |
+| **3-Diâmetros Águas** | Coloca tubos, curvas, tês e válvulas no diâmetro certo | **Geometria do modelo** |
+| **4-Exportar Cálculo Excel** | Cria o `Calculo_Aguas.xlsx` | Ficheiro Excel |
+
+**Ordem de utilização: 1 → 2 → 3 → 2 → 4**
+
+O 2 corre duas vezes: a primeira dá o diâmetro necessário; a segunda, depois do 3, dá as velocidades e perdas com os diâmetros finais.
+
+## Instalação
+
+1. Colocar a pasta `iDEALab.tab` dentro de uma pasta com nome terminado em `.extension`, por exemplo `IDL.extension`.
+2. No pyRevit, em *Settings*, juntar a pasta que contém a `IDL.extension` às pastas de extensões.
+3. Recarregar o pyRevit (*Reload*).
+
+## Preparar o modelo
+
+### 1. Nomes das redes
+
+O nome do sistema (*System Name*) tem de começar por:
+
+- `AF` para água fria, por exemplo `AF_Moradia`
+- `AQ` para água quente, por exemplo `AQ_Moradia`
+
+As outras redes são ignoradas. O texto depois do `_` dá o nome à folha do Excel. Redes `AF` e `AQ` com o mesmo texto ficam na mesma folha.
+
+### 2. Parâmetros
+
+Todos de instância. Os nomes têm de ser exatamente estes, com acentos.
+
+**Tubos**
+
+| Parâmetro | Tipo | Quem preenche |
+|---|---|---|
+| `Contador` | Sim/Não | **Utilizador** |
+| `Zona` | Texto | Utilizador (pode ficar vazio) |
+| `Troço` | Texto | Script 1 |
+| `Nr Dispositivos` | Número | Script 1 |
+| `Qacumulado` | Número | Script 1 (l/s) |
+| `Qcal` | Número | Script 2 (l/s) |
+| `Dcal` | Número | Script 2 (mm) |
+| `D_interno` | Número | Script 2 (mm) |
+| `Velocidade` | Número | Script 2 (m/s) |
+| `J (m/m)` | Número | Script 2 |
+| `JxL (m.c.a)` | Número | Script 2 |
+| `Jacumulado (m.c.a)` | Número | Script 2 |
+
+**Acessórios (Pipe Fittings)**
+
+| Parâmetro | Tipo | Quem preenche |
+|---|---|---|
+| `No Principal` | Sim/Não | **Utilizador** |
+| `Nó` | Texto | Script 1 (opcional) |
+
+**Informações do projeto (Project Information)**, só para o script 4
+
+| Parâmetro | Tipo |
+|---|---|
+| `Pressão Disponível (mca)` | Número |
+| `Cota Abastecimento (m)` | Número |
+
+### 3. O que marcar
+
+- **Arranque da rede AF:** ativar `Contador` num único tubo de cada rede `AF`, o primeiro a seguir ao contador.
+- **Nós principais:** ativar `No Principal` nos tês do percurso principal. Recebem letras (A, B, C...). Os restantes são derivações (A.1, A.2...).
+- As redes `AQ` arrancam no termoacumulador e não precisam de `Contador`.
+
+### 4. Famílias
+
+- **Aparelhos:** cada conector de água tem o caudal instantâneo em **l/s** (valor fixo, *Preset*). Não usar *Fixture Units*, porque o Revit aplica a sua própria conversão.
+- **Termoacumulador:** o nome do tipo tem de conter `Termoacumulador`. Tem um parâmetro de instância `Caudal`, associado ao conector de **água fria**. O script 1 preenche-o. Não o associar ao conector de água quente.
+- **Curvas e tês:** precisam do parâmetro `Nominal Radius` editável, como o `M_Elbow - Generic` e o `M_Tee - Generic`.
+- **Válvulas:** as famílias `Válvula Seccionamento` e `Válvula Retenção` precisam de um tipo por diâmetro, com o parâmetro de tipo `Connection Size`. Para juntar outras famílias, acrescentar o nome a `FAMILIAS_VALVULAS`, no script 3.
+
+### 5. Verificar antes de correr
+
+- A rede está toda ligada, sem pontas soltas.
+- Cada rede `AQ` tem um só termoacumulador.
+- A rede é ramificada. Redes em anel não são suportadas.
+
+## Como funciona cada script
+
+### 1-Geral Nomenclatura
+
+1. Agrupa os elementos por rede e segue as ligações a partir da origem.
+2. Conta os aparelhos a jusante de cada tubo e soma os caudais.
+3. Dá nome aos troços no formato **jusante-montante**.
+
+Exemplo: `A-CONTADOR` → `A.1-A` → `LV-A.1`. O último é o ramal do lavatório ligado ao nó A.1.
+
+| Prefixo | Aparelho | Prefixo | Aparelho |
+|---|---|---|---|
+| `LV` | Lavatório | `BD` | Bidé |
+| `LL` | Lava-louça | `MQ` | Máquina |
+| `BA` | Banheira | `BDR` | Boca de rega |
+| `CH` | Chuveiro | `P` | Piscina |
+| `BR` | Sanita / autoclismo | `TA` | Termoacumulador |
+
+`XX` indica um aparelho que o script não reconheceu pelo nome.
+
+**Água fria e quente no mesmo tubo:** cada aparelho entra **uma só vez** no caudal acumulado, com o maior valor entre fria e quente. Um lavatório de 0,10 l/s conta 0,10 no troço do contador, e não 0,20. Por isso, `Qacumulado` pode ser menor do que o `Flow` do Revit nos troços comuns. O termoacumulador conta como 1 dispositivo.
+
+### 2-Cálculo Águas
+
+**Caudal de cálculo**
+
+- 1 dispositivo: `Qcal = Qacumulado`
+- 2 ou mais, para nível de conforto médio, sem ultrapassar o `Qacumulado`:
+
+| Qacumulado (l/s) | Qcal (l/s) |
+|---|---|
+| até 3,5 | 0,5469 × Qa^0,5137 |
+| 3,5 a 25 | 0,5226 × Qa^0,5364 |
+| 25 a 500 | 0,2525 × Qa^0,7587 |
+
+**Diâmetro de cálculo:** `Dcal = √(1,273 × Q / v)`, com Q em m³/s e:
+
+- v = 2,0 m/s nos ramais de 1 dispositivo
+- v = 1,5 m/s nos troços comuns
+
+**Perda de carga (Flamant):** `J = 4 × b × v^1,75 × D^-1,25`, com b = 0,000134 (plástico) e D em metros.
+
+**Perda no tubo:** `JxL = 1,5 × J × L`. O fator 1,5 junta 50% para perdas localizadas.
+
+**Perda acumulada:** soma das perdas desde a origem da rede até ao troço.
+
+As fórmulas estão no ficheiro `rpae.py`.
+
+### 3-Diâmetros Águas
+
+1. Escolhe o menor DN disponível no próprio tipo de tubo com diâmetro interior igual ou superior ao `Dcal`, sem tolerância. Tanto aumenta como reduz.
+2. Mostra a lista de alterações e pede confirmação.
+3. Muda os tubos, depois as curvas e os tês (pelo maior tubo ligado) e por fim o tipo das válvulas.
+4. Confirma que não se perderam ligações. Se algo falhar, desfaz tudo.
+
+As reduções são colocadas pelo Revit. O acessório `Contador` não é alterado e tem de ser escolhido pelo projetista.
+
+### 4-Exportar Cálculo Excel
+
+Grava o ficheiro `Calculo_Aguas.xlsx`, substituindo o anterior. O modelo tem de estar gravado nesta estrutura de pastas:
+
+```
+<pasta mãe>/
+├── 02-BIM_MODELS/
+│   └── modelo.rvt
+└── 03-DISCIPLINE_FOLDERS/
+    └── PH-Aguas e Esgotos/
+        └── WS - Abastecimento Água/
+            └── Calculo_Aguas.xlsx
+```
+
+**Pressão verificada** = pressão disponível − (perda acumulada + diferença de cota)
+
+A diferença de cota é a cota do piso menos a cota de abastecimento, mais 2 m para a altura do dispositivo.
+
+## Problemas frequentes
+
+| Mensagem ou sintoma | Causa provável |
+|---|---|
+| `Faltam parâmetros nos tubos` | Criar no Revit os parâmetros indicados |
+| `tubos sem Troço, Nr Dispositivos ou Qacumulado` | Correr o script 1 e verificar as ligações |
+| `tubos sem Troço ou sem Dcal` | Correr os scripts 1 e 2 |
+| `AVISO: tubos sem ligação à origem` | Há uma parte da rede desligada |
+| Troços com nomes estranhos na AF | Falta marcar `Contador` ou `No Principal` |
+| Caudal errado | Conector do aparelho em *Fixture Units* ou com caudal 0 |
+| `não tem tipo de ... mm` | Criar esse diâmetro na família da válvula |
+| O script 4 falha no início | Faltam os parâmetros em *Project Information* |
+
+Para anular um script, usar Ctrl+Z no Revit.
+
+## Limitações conhecidas
+
+- **Pressão da rede AQ no Excel:** não inclui as perdas da rede AF até ao termoacumulador. O valor é otimista e tem de ser verificado à parte.
+- **Coluna `JxL` no Excel:** num troço com vários tubos, mostra só o valor do primeiro. O `Jacumulado` está correto.
+- **Pressão mínima:** o Excel calcula a pressão, mas não avisa se for insuficiente.
+- **Dim Esgotos:** a velocidade, a tensão de arrastamento e o h/D saem errados por um problema de unidades. O script pode também parar com erro nos acessórios. Está por corrigir.
+- Os botões `Dim Aguas` e `Relatorio Aguas`, sem número, são versões antigas. Não usar.
+
+## Para quem mexe no código
+
+| Ficheiro | Conteúdo |
+|---|---|
+| `classes.py` | Classes comuns: `Pipes`, `WaterPipes` (águas), `SewagePipes` (esgotos), etc. |
+| `rpae.py` | Fórmulas de cálculo, sem dependência do Revit |
+| `RPAE.Panel/Aguas.pulldown/` | Um botão por pasta |
+| `_backup/` | Versões anteriores dos scripts, por data |
+
+- Os scripts passam dados entre si através dos parâmetros dos tubos. Cada parâmetro é escrito por um só script (ver a tabela de parâmetros).
+- Antes de substituir um script, guardar a versão anterior em `_backup/AAAA-MM-DD/`.
+- Testar sempre numa cópia do modelo.
+
+## Referências
+
+- Decreto Regulamentar n.º 23/95, de 23 de agosto. Confirmar a redação em vigor antes de cada projeto.
+
+Autor dos scripts: João Ferreira, OE n.º 86233

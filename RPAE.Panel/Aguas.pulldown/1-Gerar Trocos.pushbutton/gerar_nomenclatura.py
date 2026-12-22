@@ -363,7 +363,7 @@ def contar_dispositivos(
     """
     Conta os aparelhos a jusante de cada tubo, seguindo o grafo
     a partir da origem da rede (contador ou termoacumulador),
-    e grava o valor em "Nr Dispositivos".
+    e grava "Nr Dispositivos" e "Qacumulado" (l/s).
 
     Conta aparelhos reais e não nomes de troços, por isso dois
     aparelhos iguais no mesmo tê contam como dois.
@@ -373,10 +373,15 @@ def contar_dispositivos(
 
     Na AF o termoacumulador conta como 1 e junta os aparelhos de
     água quente que serve (servidos: id do termoacumulador ->
-    ids dos aparelhos), sem repetir os que já estão na AF.
+    aparelhos), sem repetir os que já estão na AF.
     Na AQ é a origem da rede e não conta.
 
-    Devolve os ids dos aparelhos a jusante de cada elemento.
+    Caudal acumulado: se um aparelho chega a um tubo comum pela
+    água fria e pela água quente, entra uma só vez, com o maior
+    dos dois caudais. O "Flow" do Revit somaria os dois.
+
+    Devolve, para cada elemento, um dicionário com os aparelhos
+    a jusante: id do aparelho -> caudal (unidades do Revit).
     """
 
     if servidos is None:
@@ -404,6 +409,25 @@ def contar_dispositivos(
         return True
 
 
+    def caudal_aparelho(elem_id):
+
+        caudal = 0.0
+
+        for conector in get_connector_manager(
+            id_to_elem[elem_id].elemento
+        ).Connectors:
+
+            if (
+                conector.Domain == Domain.DomainPiping
+                and conector.MEPSystem is not None
+                and conector.MEPSystem.Name == nome_rede
+            ):
+
+                caudal += conector.Flow
+
+        return caudal
+
+
     # --------------------------------------------------------
     # Percorrer a rede da origem para jusante
     # --------------------------------------------------------
@@ -427,20 +451,27 @@ def contar_dispositivos(
 
             # Os aparelhos são pontas da rede:
             # não continuar através deles
-            if e_dispositivo(atual):
+            dispositivos[atual] = {}
 
-                dispositivos[atual] = (
-                    set([atual])
-                    | servidos.get(atual, set())
+            if atual in servidos:
+
+                # Termoacumulador: conta 1, sem caudal próprio,
+                # e junta os aparelhos de água quente que serve
+                dispositivos[atual].update(
+                    servidos[atual]
                 )
 
-            else:
+                dispositivos[atual][atual] = 0.0
 
-                dispositivos[atual] = set()
+            elif e_dispositivo(atual):
+
+                dispositivos[atual][atual] = (
+                    caudal_aparelho(atual)
+                )
 
             continue
 
-        dispositivos[atual] = set()
+        dispositivos[atual] = {}
 
         for vizinho_id in ligacoes.get(atual, []):
 
@@ -461,7 +492,17 @@ def contar_dispositivos(
 
         if anterior is not None:
 
-            dispositivos[anterior] |= dispositivos[elem_id]
+            for aparelho, caudal in (
+                dispositivos[elem_id].items()
+            ):
+
+                dispositivos[anterior][aparelho] = max(
+                    caudal,
+                    dispositivos[anterior].get(
+                        aparelho,
+                        0.0
+                    )
+                )
 
 
     # --------------------------------------------------------
@@ -482,14 +523,24 @@ def contar_dispositivos(
 
             sem_ligacao += 1
 
+        aparelhos = dispositivos.get(elem_id, {})
+
         elem.set_dispositivos(
-            float(len(dispositivos.get(elem_id, [])))
+            float(len(aparelhos))
+        )
+
+        elem.elemento.LookupParameter("Qacumulado").Set(
+            round(
+                sum(aparelhos.values()) * 28.317,
+                2
+            )
         )
 
 
     print(
-        "Dispositivos na rede: {}".format(
-            len(dispositivos[contador_id])
+        "Dispositivos na rede: {} | Qacumulado: {:.2f} l/s".format(
+            len(dispositivos[contador_id]),
+            sum(dispositivos[contador_id].values()) * 28.317
         )
     )
 
@@ -529,9 +580,12 @@ def atualizar_termoacumulador(
     """
 
     termoacumuladores = []
-    caudal = 0.0
 
-    for elem_id, elem in id_to_elem.items():
+    caudal = sum(
+        dispositivos[contador_id].values()
+    )
+
+    for elem in id_to_elem.values():
 
         elemento = elem.elemento
 
@@ -544,24 +598,6 @@ def atualizar_termoacumulador(
         if "termoacumulador" in elemento.Name.lower():
 
             termoacumuladores.append(elemento)
-
-            continue
-
-        # Só aparelhos ligados à origem da rede
-        if elem_id not in dispositivos:
-            continue
-
-        for conector in (
-            get_connector_manager(elemento).Connectors
-        ):
-
-            if (
-                conector.Domain == Domain.DomainPiping
-                and conector.MEPSystem is not None
-                and conector.MEPSystem.Name == nome_rede
-            ):
-
-                caudal += conector.Flow
 
 
     if len(termoacumuladores) != 1:
@@ -2114,6 +2150,47 @@ for fixture in fixtures_wrapped:
 # ============================================================
 # TRANSACTION
 # ============================================================
+
+# ------------------------------------------------------------
+# Confirmar que os parâmetros existem nos tubos
+# ------------------------------------------------------------
+
+em_falta = set()
+
+for ele in elements:
+
+    p_rede = ele.get_Parameter(
+        BuiltInParameter.RBS_SYSTEM_NAME_PARAM
+    )
+
+    if (
+        p_rede is None
+        or not (p_rede.AsString() or "").startswith(
+            ("AF", "AQ")
+        )
+    ):
+        continue
+
+    for nome in [
+        "Contador",
+        "Zona",
+        "Troço",
+        "Nr Dispositivos",
+        "Qacumulado"
+    ]:
+
+        if ele.LookupParameter(nome) is None:
+
+            em_falta.add(nome)
+
+if em_falta:
+
+    raise Exception(
+        "Faltam parâmetros nos tubos: {}".format(
+            ", ".join(sorted(em_falta))
+        )
+    )
+
 
 t = Transaction(
     doc,
