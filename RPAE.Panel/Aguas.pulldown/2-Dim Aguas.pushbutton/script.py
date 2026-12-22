@@ -476,10 +476,23 @@ try:
 
             # ------------------------------------------------
             # Diâmetro de cálculo
+            #
+            # Velocidade máxima:
+            # 1 dispositivo (ramal): 2 m/s
+            # 2 ou mais (troço comum): 1.5 m/s
             # ------------------------------------------------
 
+            if c.dispositivos == 1:
+
+                v_max = 2.0
+
+            else:
+
+                v_max = 1.5
+
             d_cal = rpae.aa_d_cal(
-                caudal_cal
+                caudal_cal,
+                v_max
             )
 
 

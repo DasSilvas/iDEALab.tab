@@ -26,10 +26,9 @@ def aa_qcal(caudal_acumulado):
         #o caudal de cálculo nunca pode ser superior ao caudal acumulado
         return min(qe, caudal_acumulado)
 
-#calculo do diametro de cálculo para tubos de água, considerando velocidade máxima de 2 m/s dai v=2
+#calculo do diametro de cálculo para tubos de água, em função da velocidade máxima v (por defeito 2 m/s)
 
-def aa_d_cal(caudal_calculo):
-    v = 2
+def aa_d_cal(caudal_calculo, v=2.0):
 
     d = round(math.sqrt((1.273*(caudal_calculo/1000))/v)*1000, 2)
 
