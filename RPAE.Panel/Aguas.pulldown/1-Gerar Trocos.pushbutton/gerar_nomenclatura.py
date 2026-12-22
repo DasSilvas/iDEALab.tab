@@ -356,7 +356,8 @@ def contar_dispositivos(
     ligacoes,
     id_to_elem,
     contador_id,
-    nome_rede=""
+    nome_rede="",
+    servidos=None
 ):
 
     """
@@ -367,9 +368,13 @@ def contar_dispositivos(
     Conta aparelhos reais e não nomes de troços, por isso dois
     aparelhos iguais no mesmo tê contam como dois.
 
-    Na AF o termoacumulador conta como 1 dispositivo.
+    Na AF o termoacumulador conta como os aparelhos de água
+    quente que serve (servidos: id do termoacumulador -> número).
     Na AQ é a origem da rede e não conta.
     """
+
+    if servidos is None:
+        servidos = {}
 
     def e_dispositivo(elem_id):
 
@@ -416,9 +421,15 @@ def contar_dispositivos(
 
             # Os aparelhos são pontas da rede:
             # não continuar através deles
-            dispositivos[atual] = (
-                1 if e_dispositivo(atual) else 0
-            )
+            if e_dispositivo(atual):
+
+                dispositivos[atual] = (
+                    servidos.get(atual, 1)
+                )
+
+            else:
+
+                dispositivos[atual] = 0
 
             continue
 
@@ -484,6 +495,115 @@ def contar_dispositivos(
         )
 
     return dispositivos
+
+
+# ============================================================
+# TERMOACUMULADOR: CAUDAL DA REDE DE ÁGUA QUENTE
+# ============================================================
+
+def atualizar_termoacumulador(
+    id_to_elem,
+    dispositivos,
+    contador_id,
+    nome_rede,
+    servidos
+):
+
+    """
+    Soma os caudais dos aparelhos de uma rede AQ e grava o valor
+    no parâmetro de instância "Caudal" do termoacumulador, que
+    está associado ao conector de água fria.
+
+    É o caudal acumulado e não o caudal de cálculo: a
+    simultaneidade é aplicada depois, na rede AF.
+
+    Guarda também em "servidos" o número de aparelhos que o
+    termoacumulador serve, para a contagem da rede AF.
+    """
+
+    termoacumuladores = []
+    caudal = 0.0
+
+    for elem_id, elem in id_to_elem.items():
+
+        elemento = elem.elemento
+
+        if (
+            int(elemento.Category.Id.Value)
+            != FIXTURE_CATEGORY_ID
+        ):
+            continue
+
+        if "termoacumulador" in elemento.Name.lower():
+
+            termoacumuladores.append(elemento)
+
+            continue
+
+        # Só aparelhos ligados à origem da rede
+        if elem_id not in dispositivos:
+            continue
+
+        for conector in (
+            get_connector_manager(elemento).Connectors
+        ):
+
+            if (
+                conector.Domain == Domain.DomainPiping
+                and conector.MEPSystem is not None
+                and conector.MEPSystem.Name == nome_rede
+            ):
+
+                caudal += conector.Flow
+
+
+    if len(termoacumuladores) != 1:
+
+        print(
+            "AVISO: a rede {} tem {} termoacumuladores, "
+            "o Caudal não foi atualizado".format(
+                nome_rede,
+                len(termoacumuladores)
+            )
+        )
+
+        return
+
+
+    termoacumulador = termoacumuladores[0]
+
+    servidos[
+        get_element_id(termoacumulador)
+    ] = dispositivos[contador_id]
+
+
+    p_caudal = termoacumulador.LookupParameter(
+        "Caudal"
+    )
+
+    if (
+        p_caudal is None
+        or p_caudal.IsReadOnly
+    ):
+
+        print(
+            "AVISO: o termoacumulador da rede {} não tem o "
+            "parâmetro Caudal editável".format(
+                nome_rede
+            )
+        )
+
+        return
+
+
+    p_caudal.Set(caudal)
+
+    print(
+        "Termoacumulador: {:.2f} l/s, {} dispositivos".format(
+            caudal * 28.317,
+            dispositivos[contador_id]
+        )
+    )
 
 
 # ============================================================
@@ -2004,8 +2124,21 @@ try:
 
     output_por_rede_temp = {}
 
+    # Aparelhos servidos por cada termoacumulador
+    servidos = {}
 
-    for nome_rede, elementos_rede in redes.items():
+    # Primeiro as redes AQ: a AF depende do caudal e do número
+    # de dispositivos de cada termoacumulador
+    redes_ordenadas = sorted(
+        redes.items(),
+        key=lambda r: (
+            not r[0].startswith("AQ"),
+            r[0]
+        )
+    )
+
+
+    for nome_rede, elementos_rede in redes_ordenadas:
 
         print("")
         print(
@@ -2039,12 +2172,23 @@ try:
         # 2. NÚMERO DE DISPOSITIVOS
         # ----------------------------------------------------
 
-        contar_dispositivos(
+        dispositivos = contar_dispositivos(
             ligacoes,
             id_to_elem,
             contador_id,
-            nome_rede
+            nome_rede,
+            servidos
         )
+
+        if nome_rede.startswith("AQ"):
+
+            atualizar_termoacumulador(
+                id_to_elem,
+                dispositivos,
+                contador_id,
+                nome_rede,
+                servidos
+            )
 
 
         # ----------------------------------------------------
