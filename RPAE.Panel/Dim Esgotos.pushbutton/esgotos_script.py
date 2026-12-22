@@ -29,7 +29,7 @@ grandparent_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 
 # add the grandparent directory to the system path
 sys.path.insert(0, grandparent_dir)
 
-from classes import Element, Funk, Pipes, PlumbingFixture, PipeFitting
+from classes import Element, Funk, SewagePipes, PlumbingFixture, PipeFitting
 from classes import RvtApiCategory as cat
 from classes import RvtApi as rvt
 from classes import RvtClasses as cls
@@ -87,7 +87,7 @@ plumbing_fixtures = rvt.get_elements_bycategory(doc, cat.PLUMBING_FIXTURES)
 pipe_elements = rvt.get_elements_byparameter(doc, cls.PIPES, parameter.PIPE_SYSTEM_TYPE, "Sanitary")
 
 
-pipes = [Pipes(doc, pipe) for pipe in pipe_elements]
+pipes = [SewagePipes(doc, pipe) for pipe in pipe_elements]
 p_fixtures = [PlumbingFixture(doc, p_f) for p_f in plumbing_fixtures]
 p_fittings = [PipeFitting(doc, p_fitting) for p_fitting in pipe_fittings]
 

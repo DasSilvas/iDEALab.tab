@@ -876,12 +876,8 @@ class Pipes():
         self.elemento = elemento
         self.nome = elemento.Name
         self.type = doc.GetElement(elemento.GetTypeId())
-        #self.caudal_acumulado = elemento.get_Parameter(RvtParameterName.FIXTURE_UNITS).AsDouble()
         self.system_type = elemento.LookupParameter("System Type").AsValueString()
         self.comprimento = round(elemento.LookupParameter("Length").AsDouble()/3.281,2)
-        #self.tubo_queda = elemento.LookupParameter("Tubo de Queda")
-        #self.colector = elemento.LookupParameter("Colector").AsInteger()
-        #self.rni = elemento.LookupParameter("RNI").AsInteger()
         self.bbox = elemento.get_BoundingBox(None)
         self.troco = elemento.LookupParameter("Troço").AsString()
         self.slope = round(elemento.get_Parameter(BuiltInParameter.RBS_PIPE_SLOPE).AsDouble(),4)
