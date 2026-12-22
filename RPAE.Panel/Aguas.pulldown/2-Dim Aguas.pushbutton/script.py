@@ -93,37 +93,35 @@ def consolidar_output(output_list):
 
             # ------------------------------------------------
             # IMPORTANTE:
-            # Mantém a tua lógica original.
             # Não soma J.
-            # Soma apenas o comprimento.
+            # Soma o comprimento e o JxL de cada tubo, porque
+            # um troço pode ter tubos com diâmetros diferentes.
             # ------------------------------------------------
 
             trocos_consolidados[troco]["Ltroço (m)"] += (
                 item["Ltroço (m)"]
             )
 
+            trocos_consolidados[troco]["JxL (m.c.a)"] += (
+                item["JxL (m.c.a)"]
+            )
+
 
     # --------------------------------------------------------
-    # Recalcular JxL com comprimento total
+    # Arredondar os totais de cada troço
     # --------------------------------------------------------
 
     output_consolidado = []
 
     for troco, dados in trocos_consolidados.items():
 
-        j_valor = dados["J (m/m)"]
-
-        l_total = dados["Ltroço (m)"]
-
         dados["Ltroço (m)"] = round(
-            l_total,
+            dados["Ltroço (m)"],
             2
         )
 
         dados["JxL (m.c.a)"] = round(
-            1.5 *
-            j_valor *
-            l_total,
+            dados["JxL (m.c.a)"],
             2
         )
 
@@ -329,11 +327,16 @@ for ele in elements:
         ("AF", "AQ")
     ):
 
+        water_pipe = WaterPipes(
+            doc,
+            ele
+        )
+
+        # Nome da rede (ex: AF_Moradia, AQ_Escritorio)
+        water_pipe.rede = nome_sistema
+
         water_pipes.append(
-            WaterPipes(
-                doc,
-                ele
-            )
+            water_pipe
         )
 
 
@@ -360,15 +363,14 @@ try:
 
     for p in water_pipes:
 
-        sistema = p.system_type
+        # Agrupar pelo nome da rede e não pelo tipo de sistema
+
+        if p.rede not in redes:
+
+            redes[p.rede] = []
 
 
-        if sistema not in redes:
-
-            redes[sistema] = []
-
-
-        redes[sistema].append(p)
+        redes[p.rede].append(p)
 
 
     # ========================================================
@@ -561,13 +563,14 @@ try:
     # ========================================================
     # CRIAR MAPA FINAL:
     #
-    # Troço -> Jacumulado
+    # (Rede, Troço) -> Jacumulado
+    #
+    # O mesmo nome de troço pode existir em várias redes.
     #
     # Ex:
     #
-    # A-B -> 5.32
-    # B-C -> 3.15
-    # C-D -> 1.72
+    # (AF, B-A) -> 5.32
+    # (AQ, B-A) -> 3.15
     #
     # ========================================================
 
@@ -593,13 +596,13 @@ try:
             )
 
 
-            jacumulados[troco] = valor
+            jacumulados[(rede, troco)] = valor
 
 
     # ========================================================
     # ESCREVER J ACUMULADO NOS PIPES
     #
-    # TODOS os pipes pertencentes ao mesmo Troço recebem
+    # TODOS os pipes da mesma rede e do mesmo Troço recebem
     # exatamente o mesmo Jacumulado.
     #
     # ========================================================
@@ -613,11 +616,11 @@ try:
             continue
 
 
-        if troco not in jacumulados:
+        if (p.rede, troco) not in jacumulados:
             continue
 
 
-        valor = jacumulados[troco]
+        valor = jacumulados[(p.rede, troco)]
 
 
         parametro_j = p.set_jacumulado(valor)
