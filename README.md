@@ -110,6 +110,8 @@ Exemplo: `A-CONTADOR` → `A.1-A` → `LV-A.1`. O último é o ramal do lavatór
 
 `XX` indica um aparelho que o script não reconheceu pelo nome.
 
+**Aparelhos iguais no mesmo nó:** quando dois ou mais aparelhos do mesmo tipo saem do mesmo tê, são numerados, por exemplo `BR1-G` e `BR2-G`. Assim cada ramal é um troço, com o seu comprimento e a sua perda. Com um só aparelho, o nome fica sem número.
+
 **Água fria e quente no mesmo tubo:** cada aparelho entra **uma só vez** no caudal acumulado, com o maior valor entre fria e quente. Um lavatório de 0,10 l/s conta 0,10 no troço do contador, e não 0,20. Por isso, `Qacumulado` pode ser menor do que o `Flow` do Revit nos troços comuns. O termoacumulador conta como 1 dispositivo.
 
 ### 2-Cálculo Águas
@@ -207,7 +209,6 @@ Para anular um script, usar Ctrl+Z no Revit.
 ## Limitações conhecidas
 
 - **Curvas, tês e válvulas:** as perdas localizadas são estimadas em 50% das contínuas, e não peça a peça. Em percursos curtos com muitas curvas podem ser superiores.
-- **Aparelhos iguais no mesmo tê:** ficam com o mesmo nome de troço, e os comprimentos dos dois ramais somam-se. A perda desse troço sai por excesso.
 - **Outros equipamentos:** válvulas redutoras, filtros ou tratamento de água não estão incluídos.
 - **Produção de água quente:** só são reconhecidos aparelhos com `Termoacumulador` no nome do tipo.
 - **Pressão mínima:** o Excel calcula a pressão, mas não avisa se for insuficiente.

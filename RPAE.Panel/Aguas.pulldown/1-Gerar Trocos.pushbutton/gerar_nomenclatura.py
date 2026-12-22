@@ -241,6 +241,19 @@ def gerar_trocos_automatico(elementos):
             continue
 
 
+    # --------------------------------------------------------
+    # Ordenar as ligações pelo id do Revit
+    #
+    # O Revit não garante sempre a mesma ordem. Sem isto, as
+    # derivações (D.1, D.2) podiam trocar de nome entre si de
+    # cada vez que o script corre.
+    # --------------------------------------------------------
+
+    for elem_id in ligacoes:
+
+        ligacoes[elem_id].sort()
+
+
     # ========================================================
     # ENCONTRAR ORIGEM
     # ========================================================
@@ -1186,6 +1199,11 @@ def gerar_nomenclatura(
                 )
 
 
+    # Aparelho servido por cada ramal: id do elemento -> id do
+    # aparelho (usado para numerar aparelhos iguais no mesmo nó)
+    aparelho_do_ramal = {}
+
+
     # ========================================================
     # SEGUNDA PASSAGEM
     # RESOLVER "-?"
@@ -1293,6 +1311,10 @@ def gerar_nomenclatura(
                             no_candidato
                         )
 
+                        aparelho_do_ramal[
+                            elem_id
+                        ] = vizinho_id
+
 
                     # ---------------------------------------
                     # Nó normal
@@ -1321,6 +1343,10 @@ def gerar_nomenclatura(
                                 ]
                             )
                         )
+
+                        aparelho_do_ramal[
+                            elem_id
+                        ] = vizinho_id
 
 
             # -----------------------------------------------
@@ -1362,6 +1388,76 @@ def gerar_nomenclatura(
             troco_map[
                 elem_id
             ] = no_origem_troco
+
+
+    # ========================================================
+    # APARELHOS IGUAIS NO MESMO NÓ
+    #
+    # Dois ou mais aparelhos do mesmo tipo ligados ao mesmo nó
+    # ficariam com o mesmo troço (ex: dois BR-G). Nesse caso são
+    # numerados: BR1-G, BR2-G. Com um só, o nome não muda.
+    #
+    # A numeração segue o id do Revit, para se manter igual de
+    # cada vez que o script corre.
+    # ========================================================
+
+    aparelhos_por_troco = {}
+
+    for elem_id, aparelho_id in aparelho_do_ramal.items():
+
+        aparelhos_por_troco.setdefault(
+            troco_map[elem_id],
+            set()
+        ).add(
+            aparelho_id
+        )
+
+
+    for troco, aparelhos in aparelhos_por_troco.items():
+
+        if len(aparelhos) < 2:
+            continue
+
+        prefixo, no = troco.split("-", 1)
+
+        nomes = {}
+
+        for numero, aparelho_id in enumerate(
+            sorted(aparelhos),
+            1
+        ):
+
+            nomes[aparelho_id] = "{0}{1}".format(
+                prefixo,
+                numero
+            )
+
+            troco_map[aparelho_id] = "{0}.{1}".format(
+                nomes[aparelho_id],
+                no
+            )
+
+        for elem_id, aparelho_id in aparelho_do_ramal.items():
+
+            if (
+                aparelho_id in nomes
+                and troco_map[elem_id] == troco
+            ):
+
+                troco_map[elem_id] = "{0}-{1}".format(
+                    nomes[aparelho_id],
+                    no
+                )
+
+        print(
+            "{0}: {1} aparelhos iguais, numerados {2}".format(
+                troco,
+                len(aparelhos),
+                ", ".join(
+                    sorted(nomes.values())
+                )
+            )
+        )
 
 
     # ========================================================
