@@ -268,20 +268,6 @@ for nome_rede, elementos_rede in redes.items():
     )
 
 
-    # --------------------------------------------------------
-    # Processar troços
-    #
-    # Mantém a lógica original para determinar
-    # Nr Dispositivos.
-    # --------------------------------------------------------
-
-    contagem = (
-        WaterPipes.processar_trocos(
-            ordenados
-        )
-    )
-
-
     output = []
 
 
@@ -289,14 +275,18 @@ for nome_rede, elementos_rede in redes.items():
     # ELEMENTOS DA REDE
     # ========================================================
 
-    for c in contagem:
+    for c in ordenados:
 
         # ----------------------------------------------------
         # Número de dispositivos
+        #
+        # JÁ EXISTENTE NO REVIT (script "1-Geral Nomenclatura")
         # ----------------------------------------------------
 
-        c.set_dispositivos(
-            c.dispositivos
+        c.dispositivos = int(
+            c.elemento.LookupParameter(
+                "Nr Dispositivos"
+            ).AsDouble()
         )
 
 

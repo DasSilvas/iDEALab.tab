@@ -22,8 +22,9 @@ def aa_qcal(caudal_acumulado):
         elif 25 < caudal_acumulado <= 500:
             qe = round(0.2525*caudal_acumulado**0.7587, 2)
         else:
-            qe = 9999
-        return qe  
+            return 9999
+        #o caudal de cálculo nunca pode ser superior ao caudal acumulado
+        return min(qe, caudal_acumulado)
 
 #calculo do diametro de cálculo para tubos de água, considerando velocidade máxima de 2 m/s dai v=2
 

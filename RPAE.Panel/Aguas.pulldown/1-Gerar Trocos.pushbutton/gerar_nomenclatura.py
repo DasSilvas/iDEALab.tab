@@ -349,6 +349,144 @@ def gerar_trocos_automatico(elementos):
 
 
 # ============================================================
+# CONTAR DISPOSITIVOS
+# ============================================================
+
+def contar_dispositivos(
+    ligacoes,
+    id_to_elem,
+    contador_id,
+    nome_rede=""
+):
+
+    """
+    Conta os aparelhos a jusante de cada tubo, seguindo o grafo
+    a partir da origem da rede (contador ou termoacumulador),
+    e grava o valor em "Nr Dispositivos".
+
+    Conta aparelhos reais e não nomes de troços, por isso dois
+    aparelhos iguais no mesmo tê contam como dois.
+
+    Na AF o termoacumulador conta como 1 dispositivo.
+    Na AQ é a origem da rede e não conta.
+    """
+
+    def e_dispositivo(elem_id):
+
+        elemento = id_to_elem[elem_id].elemento
+
+        if elemento.Category is None:
+            return False
+
+        if (
+            int(elemento.Category.Id.Value)
+            != FIXTURE_CATEGORY_ID
+        ):
+            return False
+
+        if (
+            nome_rede.startswith("AQ")
+            and "termoacumulador" in elemento.Name.lower()
+        ):
+            return False
+
+        return True
+
+
+    # --------------------------------------------------------
+    # Percorrer a rede da origem para jusante
+    # --------------------------------------------------------
+
+    montante = {contador_id: None}
+    ordem = []
+    dispositivos = {}
+
+    fila = deque([contador_id])
+
+    while fila:
+
+        atual = fila.popleft()
+
+        ordem.append(atual)
+
+        if (
+            int(id_to_elem[atual].elemento.Category.Id.Value)
+            == FIXTURE_CATEGORY_ID
+        ):
+
+            # Os aparelhos são pontas da rede:
+            # não continuar através deles
+            dispositivos[atual] = (
+                1 if e_dispositivo(atual) else 0
+            )
+
+            continue
+
+        dispositivos[atual] = 0
+
+        for vizinho_id in ligacoes.get(atual, []):
+
+            if vizinho_id not in montante:
+
+                montante[vizinho_id] = atual
+
+                fila.append(vizinho_id)
+
+
+    # --------------------------------------------------------
+    # Somar de jusante para montante
+    # --------------------------------------------------------
+
+    for elem_id in reversed(ordem):
+
+        anterior = montante[elem_id]
+
+        if anterior is not None:
+
+            dispositivos[anterior] += dispositivos[elem_id]
+
+
+    # --------------------------------------------------------
+    # Gravar nos tubos
+    # --------------------------------------------------------
+
+    sem_ligacao = 0
+
+    for elem_id, elem in id_to_elem.items():
+
+        if (
+            int(elem.elemento.Category.Id.Value)
+            != PIPE_CATEGORY_ID
+        ):
+            continue
+
+        if elem_id not in dispositivos:
+
+            sem_ligacao += 1
+
+        elem.set_dispositivos(
+            float(dispositivos.get(elem_id, 0))
+        )
+
+
+    print(
+        "Dispositivos na rede: {}".format(
+            dispositivos[contador_id]
+        )
+    )
+
+    if sem_ligacao:
+
+        print(
+            "AVISO: {} tubos sem ligação à origem".format(
+                sem_ligacao
+            )
+        )
+
+    return dispositivos
+
+
+# ============================================================
 # GERAR NOMENCLATURA
 # ============================================================
 
@@ -1898,7 +2036,19 @@ try:
 
 
         # ----------------------------------------------------
-        # 2. NOMENCLATURA
+        # 2. NÚMERO DE DISPOSITIVOS
+        # ----------------------------------------------------
+
+        contar_dispositivos(
+            ligacoes,
+            id_to_elem,
+            contador_id,
+            nome_rede
+        )
+
+
+        # ----------------------------------------------------
+        # 3. NOMENCLATURA
         # ----------------------------------------------------
 
         (
