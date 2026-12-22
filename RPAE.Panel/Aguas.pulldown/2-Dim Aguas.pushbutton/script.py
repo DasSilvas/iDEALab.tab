@@ -573,6 +573,9 @@ try:
                 ).AsDouble()
             )
 
+            # Comprimento pelo eixo, com curvas, tês e válvulas
+            p.comprimento = p.comprimento_eixo()
+
 
         # ----------------------------------------------------
         # 3. CALCULAR VALORES

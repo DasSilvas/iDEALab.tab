@@ -943,6 +943,71 @@ class WaterPipes(Pipes):
         self.troco_auto = self.troco
         self.zona = elemento.LookupParameter("Zona").AsString()
         self.dispositivos = 1
+
+    def comprimento_eixo(self):
+        """
+        Comprimento do tubo medido pelo eixo (m), incluindo as curvas,
+        tês, reduções e válvulas ligadas às suas pontas.
+
+        O "Length" do Revit termina na face do acessório. Aqui:
+        - acessórios entre dois tubos: metade para cada tubo
+        - tê: da boca até ao centro (o nó), para o tubo dessa boca
+        - acessórios numa ponta sem outro tubo: tudo para o tubo
+        """
+        total = self.elemento.LookupParameter("Length").AsDouble()
+
+        for ponta in self.elemento.ConnectorManager.Connectors:
+            total += self._acessorios_na_ponta(ponta)
+
+        return round(total * 0.3048, 3)
+
+    def _acessorios_na_ponta(self, ponta):
+
+        soma = 0.0
+        vistos = [self.elemento.Id]
+        conector = ponta
+
+        while conector is not None:
+
+            entrada = None
+
+            for ref in conector.AllRefs:
+                if isinstance(ref.Owner, FamilyInstance) and ref.Owner.Id not in vistos:
+                    entrada = ref
+                elif ref.Owner.Id not in vistos and ref.Owner.Category is not None \
+                        and ref.Owner.Category.Id == ElementId(RvtApiCategory.PIPES):
+                    #chegou a outro tubo: cada um fica com metade
+                    return soma / 2.0
+
+            if entrada is None:
+                return soma
+
+            acessorio = entrada.Owner
+            vistos.append(acessorio.Id)
+
+            if acessorio.Category.Id not in (
+                ElementId(RvtApiCategory.PIPE_FITTINGS),
+                ElementId(RvtApiCategory.PIPE_ACCESSORIES)
+            ):
+                #aparelho: fim da rede
+                return soma
+
+            centro = acessorio.Location.Point
+            soma += entrada.Origin.DistanceTo(centro)
+
+            bocas = [
+                b for b in acessorio.MEPModel.ConnectorManager.Connectors
+                if b.Domain == Domain.DomainPiping
+            ]
+
+            if len(bocas) != 2:
+                #tê ou cruzeta: o centro é o nó
+                return soma
+
+            conector = [b for b in bocas if b.Id != entrada.Id][0]
+            soma += conector.Origin.DistanceTo(centro)
+
+        return soma
         
     def set_dispositivos(self, valor):
             v = self.elemento.LookupParameter("Nr Dispositivos").Set(valor)

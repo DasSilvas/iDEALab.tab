@@ -132,6 +132,8 @@ Exemplo: `A-CONTADOR` → `A.1-A` → `LV-A.1`. O último é o ramal do lavatór
 
 **Perda de carga (Flamant):** `J = 4 × b × v^1,75 × D^-1,25`, com b = 0,000134 (plástico) e D em metros.
 
+**Comprimento do tubo (L):** é medido pelo eixo e inclui o percurso dentro das curvas, tês, reduções e válvulas. É ligeiramente maior do que o `Length` do Revit, que termina na face do acessório. Nos tês, conta até ao centro (o nó).
+
 **Perda no tubo:** `JxL = 1,5 × J × L`. O fator 1,5 junta 50% para perdas localizadas.
 
 **Perdas fixas em equipamentos**
@@ -163,7 +165,13 @@ As reduções são colocadas pelo Revit. O acessório `Contador` não é alterad
 
 ### 4-Exportar Cálculo Excel
 
-Grava o ficheiro `Calculo_Aguas.xlsx`, substituindo o anterior. O modelo tem de estar gravado nesta estrutura de pastas:
+Grava o ficheiro `Calculo_Aguas.xlsx`, substituindo o anterior. O ficheiro tem de estar fechado no Excel. Não altera o modelo.
+
+- Uma folha por conjunto de redes (o texto depois do `_` no nome do sistema).
+- **Uma linha por troço**, mesmo que tenha vários tubos: o `Ltroço` e o `JxL` são a soma de todos.
+- Se um troço passar por mais do que um piso, usa a cota mais alta, que é a mais desfavorável.
+
+O modelo tem de estar gravado nesta estrutura de pastas:
 
 ```
 <pasta mãe>/
@@ -191,6 +199,7 @@ A perda acumulada já inclui o contador e, na água quente, a rede AF e o termoa
 | Caudal errado | Conector do aparelho em *Fixture Units* ou com caudal 0 |
 | `não tem tipo de ... mm` | Criar esse diâmetro na família da válvula |
 | `Não foi encontrada a rede AF que alimenta o termoacumulador` | Ligar a entrada de água fria do termoacumulador a uma rede `AF` |
+| `Não foi possível gravar ... Fechar o ficheiro no Excel` | O `Calculo_Aguas.xlsx` está aberto, ou falta a pasta de destino |
 | O script 4 falha no início | Faltam os parâmetros em *Project Information* |
 
 Para anular um script, usar Ctrl+Z no Revit.
@@ -198,6 +207,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 ## Limitações conhecidas
 
 - **Curvas, tês e válvulas:** as perdas localizadas são estimadas em 50% das contínuas, e não peça a peça. Em percursos curtos com muitas curvas podem ser superiores.
+- **Aparelhos iguais no mesmo tê:** ficam com o mesmo nome de troço, e os comprimentos dos dois ramais somam-se. A perda desse troço sai por excesso.
 - **Outros equipamentos:** válvulas redutoras, filtros ou tratamento de água não estão incluídos.
 - **Produção de água quente:** só são reconhecidos aparelhos com `Termoacumulador` no nome do tipo.
 - **Pressão mínima:** o Excel calcula a pressão, mas não avisa se for insuficiente.

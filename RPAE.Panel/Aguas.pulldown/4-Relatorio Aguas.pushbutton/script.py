@@ -104,6 +104,14 @@ def consolidar_output(output_list):
                 item["JxL (m.c.a)"]
             )
 
+            # troço em mais do que um piso: usar a cota mais alta,
+            # que é a mais desfavorável para a pressão
+
+            trocos_consolidados[troco]["Diferença de cota (m)"] = max(
+                trocos_consolidados[troco]["Diferença de cota (m)"],
+                item["Diferença de cota (m)"]
+            )
+
     # --------------------------------------------------------
     # IMPORTANTE:
     #
@@ -220,32 +228,6 @@ for ele in elements:
         )
 
 # ============================================================
-# CAMINHO EXCEL
-# ============================================================
-
-caminho = (
-    r"Z:\865_2026-Sines_Porto"
-    r"\01-WIP"
-    r"\03-DISCIPLINE_FOLDERS"
-    r"\PH-Aguas e Esgotos"
-    r"\WS - Abastecimento Água"
-    r"\cal_aguas.xlsx"
-)
-
-
-# ============================================================
-# TRANSACTION
-# ============================================================
-
-t = Transaction(
-    doc,
-    "Relatorio Aguas"
-)
-
-t.Start()
-
-
-# ============================================================
 # OUTPUT POR REDE
 # ============================================================
 
@@ -310,6 +292,14 @@ for nome_rede, elementos_rede in redes.items():
                 "Qacumulado"
             ).AsDouble()
         )
+
+
+        # ----------------------------------------------------
+        # Comprimento pelo eixo, com curvas, tês e válvulas
+        # (igual ao usado no script "2-Cálculo Águas")
+        # ----------------------------------------------------
+
+        c.comprimento = c.comprimento_eixo()
 
 
         # ----------------------------------------------------
@@ -412,12 +402,13 @@ for nome_rede, elementos_rede in redes.items():
         # DIFERENÇA DE COTA
         # ====================================================
 
-        diferenca_cota = (
+        diferenca_cota = round(
             2 +
             (
                 c.lvl_elevation -
                 lvl_abastecimento
-            )
+            ),
+            2
         )
 
 
@@ -428,10 +419,6 @@ for nome_rede, elementos_rede in redes.items():
         output.append({
 
             "Elemento": c,
-
-            "Piso": c.lvl_name,
-
-            "Zona": c.zona,
 
             "Troço": c.troco,
 
@@ -568,8 +555,6 @@ workbook = xlsxwriter.Workbook(caminho_excel)
 
 keys = [
 
-    "Piso",
-    "Zona",
     "Troço",
     "Nr Dispositivos",
     "Qacumulado (l/s)",
@@ -743,22 +728,6 @@ for piso, redes_piso in sorted(
         row_offset += 1
 
 
-        # ----------------------------------------------------
-        # MERGE DE PISOS
-        # ----------------------------------------------------
-
-        piso_atual = None
-
-        start_merge = row_offset
-
-
-        max_lens = [
-
-            len(str(k))
-            for k in keys
-
-        ]
-
         # ========================================================
         # ORDENAR DADOS
         #
@@ -778,54 +747,6 @@ for piso, redes_piso in sorted(
         # ====================================================
 
         for item in dados:
-
-            valor_piso = item[
-                "Piso"
-            ]
-
-
-            # ------------------------------------------------
-            # Merge do bloco anterior se piso muda
-            # ------------------------------------------------
-
-            if (
-
-                piso_atual is not None
-
-                and
-
-                valor_piso != piso_atual
-
-            ):
-
-                if (
-                    row_offset -
-                    start_merge
-                    > 1
-                ):
-
-                    worksheet.merge_range(
-
-                        start_merge,
-
-                        0,
-
-                        row_offset - 1,
-
-                        0,
-
-                        piso_atual,
-
-                        cell_format
-
-                    )
-
-
-                start_merge = row_offset
-
-
-            piso_atual = valor_piso
-
 
             # ------------------------------------------------
             # Escrever colunas
@@ -854,51 +775,7 @@ for piso, redes_piso in sorted(
                 )
 
 
-                if valor is not None:
-
-                    max_lens[
-                        col_idx
-                    ] = max(
-
-                        max_lens[
-                            col_idx
-                        ],
-
-                        len(
-                            str(valor)
-                        )
-
-                    )
-
-
             row_offset += 1
-
-
-        # ----------------------------------------------------
-        # Merge do último bloco de piso
-        # ----------------------------------------------------
-
-        if (
-            row_offset -
-            start_merge
-            > 1
-        ):
-
-            worksheet.merge_range(
-
-                start_merge,
-
-                0,
-
-                row_offset - 1,
-
-                0,
-
-                piso_atual,
-
-                cell_format
-
-            )
 
 
         # ====================================================
@@ -1096,29 +973,23 @@ worksheet_eq.set_row(
 # FECHAR WORKBOOK
 # ============================================================
 
-workbook.close()
+try:
 
+    workbook.close()
 
-print("")
-print(
-    "=========================================="
-)
-print(
-    "Excel exportado com sucesso."
-)
-print(
-    "=========================================="
-)
-print(
-    "Ficheiro: {}".format(
-        caminho
+except Exception:
+
+    raise Exception(
+        "Não foi possível gravar {}. Fechar o ficheiro no Excel "
+        "e confirmar que a pasta existe.".format(
+            caminho_excel
+        )
     )
-)
+
+
 print("")
-
-
-# ============================================================
-# COMMIT
-# ============================================================
-
-t.Commit()
+print("==========================================")
+print("Excel exportado com sucesso.")
+print("==========================================")
+print("Ficheiro: {}".format(caminho_excel))
+print("")
