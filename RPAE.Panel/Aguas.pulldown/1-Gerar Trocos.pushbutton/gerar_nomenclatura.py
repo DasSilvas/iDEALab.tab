@@ -368,9 +368,15 @@ def contar_dispositivos(
     Conta aparelhos reais e não nomes de troços, por isso dois
     aparelhos iguais no mesmo tê contam como dois.
 
-    Na AF o termoacumulador conta como os aparelhos de água
-    quente que serve (servidos: id do termoacumulador -> número).
+    Cada aparelho conta uma só vez em cada tubo, mesmo que receba
+    água fria e água quente.
+
+    Na AF o termoacumulador conta como 1 e junta os aparelhos de
+    água quente que serve (servidos: id do termoacumulador ->
+    ids dos aparelhos), sem repetir os que já estão na AF.
     Na AQ é a origem da rede e não conta.
+
+    Devolve os ids dos aparelhos a jusante de cada elemento.
     """
 
     if servidos is None:
@@ -424,16 +430,17 @@ def contar_dispositivos(
             if e_dispositivo(atual):
 
                 dispositivos[atual] = (
-                    servidos.get(atual, 1)
+                    set([atual])
+                    | servidos.get(atual, set())
                 )
 
             else:
 
-                dispositivos[atual] = 0
+                dispositivos[atual] = set()
 
             continue
 
-        dispositivos[atual] = 0
+        dispositivos[atual] = set()
 
         for vizinho_id in ligacoes.get(atual, []):
 
@@ -445,7 +452,7 @@ def contar_dispositivos(
 
 
     # --------------------------------------------------------
-    # Somar de jusante para montante
+    # Juntar de jusante para montante
     # --------------------------------------------------------
 
     for elem_id in reversed(ordem):
@@ -454,7 +461,7 @@ def contar_dispositivos(
 
         if anterior is not None:
 
-            dispositivos[anterior] += dispositivos[elem_id]
+            dispositivos[anterior] |= dispositivos[elem_id]
 
 
     # --------------------------------------------------------
@@ -476,13 +483,13 @@ def contar_dispositivos(
             sem_ligacao += 1
 
         elem.set_dispositivos(
-            float(dispositivos.get(elem_id, 0))
+            float(len(dispositivos.get(elem_id, [])))
         )
 
 
     print(
         "Dispositivos na rede: {}".format(
-            dispositivos[contador_id]
+            len(dispositivos[contador_id])
         )
     )
 
@@ -517,7 +524,7 @@ def atualizar_termoacumulador(
     É o caudal acumulado e não o caudal de cálculo: a
     simultaneidade é aplicada depois, na rede AF.
 
-    Guarda também em "servidos" o número de aparelhos que o
+    Guarda também em "servidos" os aparelhos que o
     termoacumulador serve, para a contagem da rede AF.
     """
 
@@ -601,7 +608,7 @@ def atualizar_termoacumulador(
     print(
         "Termoacumulador: {:.2f} l/s, {} dispositivos".format(
             caudal * 28.317,
-            dispositivos[contador_id]
+            len(dispositivos[contador_id])
         )
     )
 
