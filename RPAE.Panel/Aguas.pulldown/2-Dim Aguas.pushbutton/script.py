@@ -355,6 +355,29 @@ t.Start()
 try:
 
     # ========================================================
+    # CONFIRMAR QUE O SCRIPT 1 JÁ CORREU
+    # ========================================================
+
+    por_preparar = [
+        p for p in water_pipes
+        if not p.troco
+        or p.elemento.LookupParameter(
+            "Nr Dispositivos"
+        ).AsDouble() < 1
+    ]
+
+    if por_preparar:
+
+        raise Exception(
+            "{} tubos sem Troço ou sem Nr Dispositivos. "
+            "Correr primeiro o script 1-Geral Nomenclatura "
+            "e verificar as ligações.".format(
+                len(por_preparar)
+            )
+        )
+
+
+    # ========================================================
     # ORGANIZAR PIPES POR REDE
     # ========================================================
 
@@ -407,15 +430,18 @@ try:
 
 
         # ----------------------------------------------------
-        # 2. PROCESSAR TROÇOS
+        # 2. NÚMERO DE DISPOSITIVOS
         #
-        # Esta é a tua lógica original para determinar
-        # os dispositivos de cada troço.
+        # JÁ EXISTENTE NO REVIT (script "1-Geral Nomenclatura")
         # ----------------------------------------------------
 
-        contagem = WaterPipes.processar_trocos(
-            ordenados
-        )
+        for p in ordenados:
+
+            p.dispositivos = int(
+                p.elemento.LookupParameter(
+                    "Nr Dispositivos"
+                ).AsDouble()
+            )
 
 
         # ----------------------------------------------------
@@ -425,16 +451,27 @@ try:
         output = []
 
 
-        for c in contagem:
+        for c in ordenados:
 
 
             # ------------------------------------------------
             # Caudal de cálculo
+            #
+            # 1 dispositivo: não há simultaneidade, o caudal de
+            # cálculo é igual ao caudal acumulado
+            #
+            # 2 ou mais: curva do regulamento (rpae.aa_qcal)
             # ------------------------------------------------
 
-            caudal_cal = rpae.aa_qcal(
-                c.caudal_acumulado
-            )
+            if c.dispositivos == 1:
+
+                caudal_cal = c.caudal_acumulado
+
+            else:
+
+                caudal_cal = rpae.aa_qcal(
+                    c.caudal_acumulado
+                )
 
 
             # ------------------------------------------------
