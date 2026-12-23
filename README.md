@@ -212,8 +212,37 @@ Para anular um script, usar Ctrl+Z no Revit.
 - **Outros equipamentos:** válvulas redutoras, filtros ou tratamento de água não estão incluídos.
 - **Produção de água quente:** só são reconhecidos aparelhos com `Termoacumulador` no nome do tipo.
 - **Pressão mínima:** o Excel calcula a pressão, mas não avisa se for insuficiente.
-- **Dim Esgotos:** a velocidade, a tensão de arrastamento e o h/D saem errados por um problema de unidades. O script pode também parar com erro nos acessórios. Está por corrigir.
+- **Dim Esgotos** (botão antigo, fora do menu): a velocidade, a tensão de arrastamento e o h/D saem errados por um problema de unidades, e pode parar com erro nos acessórios. Usar o menu `Esgotos`.
 - Os botões `Dim Aguas` e `Relatorio Aguas`, sem número, são versões antigas. Não usar.
+
+## Esgotos (menu `Esgotos`)
+
+> Primeira versão, testada só com uma rede simulada, fora do Revit. Experimentar numa cópia do modelo.
+
+| Botão | O que faz | Altera |
+|---|---|---|
+| **1-Traçado Esgotos** | Liga as caixas já colocadas à última, calcula as cotas e desenha os eixos | Só linhas de modelo |
+| **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
+| **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
+
+**Ordem: 1 → modelar os tubos → 2 → 3 → 2**
+
+**Preparar o modelo**
+
+- Tubos com o tipo de sistema `Sanitary` e marcados como `Tubo de Queda`, `RNI` ou `Colector`. Os tubos de queda e RNI precisam de `Troço`.
+- Em cada caixa, só o tubo de **saída** fica ligado ao conector. Os de entrada tocam na caixa, sem estarem ligados.
+- O script 1 assume que o ponto de inserção da caixa está na tampa.
+
+**Regras**
+
+- Mínimos: tubos de queda 110, coletores 125, ramais individuais pelo anexo XIV do DR 23/95.
+- O DN não diminui para jusante e é constante em cada tubo de queda. Os ramais individuais só aumentam, nunca reduzem.
+- Traçado a 2%, com aviso acima de 4% e acima de 15 m entre caixas.
+- A altura da caixa é arredondada para baixo, de 5 em 5 cm, para a inclinação nunca ficar abaixo da pretendida.
+
+**Ainda não faz:** criar os tubos, criar os types das caixas por altura, propor a posição das caixas, desviar de sapatas e pluviais.
+
+Os critérios estão no início do `rpae_esgotos.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
 ## Para quem mexe no código
 
