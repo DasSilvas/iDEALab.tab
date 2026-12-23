@@ -97,6 +97,30 @@ def conector_esgoto(aparelho):
     return None
 
 
+def nome_completo(aparelho):
+    return "{} {}".format(nome_familia(aparelho), aparelho.Name)
+
+
+def sala(aparelho):
+    """Id do Room ou do Space do aparelho; None se não houver."""
+    for nome in ["Room", "Space"]:
+        try:
+            r = getattr(aparelho, nome)
+            if r is not None:
+                return str(r.Id)
+        except:
+            pass
+    return None
+
+
+def vertical(tubo):
+    p = [c.Origin for c in conectores(tubo)]
+    if len(p) < 2:
+        return False
+    dx, dy = p[0].X - p[1].X, p[0].Y - p[1].Y
+    return abs(p[0].Z - p[1].Z) > (dx * dx + dy * dy) ** 0.5
+
+
 def marcado(tubo, nome):
     p = tubo.LookupParameter(nome)
     return p is not None and p.AsInteger() == 1

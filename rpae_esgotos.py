@@ -4,6 +4,7 @@ Unidades: metros, mm nos diâmetros, l/min nos caudais, inclinação em m/m.
 Base: Decreto Regulamentar n.º 23/95 e critérios do projetista.
 """
 
+import itertools
 import math
 
 # ============================================================
@@ -17,30 +18,53 @@ DIST_MAX_CAIXAS = 15.0   # art. 249.º
 PASSO_ALTURA = 0.05      # alturas de caixa de 5 em 5 cm
 H_D_MAX = 0.5            # meia secção, art. 214.º e 246.º
 
-# Diâmetro mínimo do ramal individual (mm), anexo XIV.
+# Ramais individuais a meia secção (art. 214.º). Só pôr False se o sifão
+# respeitar a distância à secção ventilada do anexo XVI.
+RAMAL_MEIA_SECCAO = True
+
+# Agrupamento dos aparelhos
+DIST_GRUPO = 2.0         # sem Room: distância máxima entre vizinhos
+DIST_ISOLADO = 2.5       # aparelho sozinho junta-se a um grupo próximo
+
+# Anexo XIV: (nomes, DN mínimo do ramal em mm, caudal em l/min).
 # A ordem conta: os nomes mais específicos estão primeiro.
-DN_RAMAL = [
-    (("lava-lou", "lava lou", "lavalou", "lava-loi", "lava loi", "lavaloi"), 50),
-    (("maquina", "máquina"), 50),
-    (("tanque",), 50),
-    (("espaldar",), 75),
-    (("mictorio", "mictório", "urinol"), 50),
-    (("sanita", "retrete"), 90),
-    (("lavatorio", "lavatório"), 40),
-    (("bide", "bidé"), 40),
-    (("chuveiro", "duche"), 40),
-    (("banheira",), 40),
+APARELHOS = [
+    (("maquina", "máquina"), 50, 60),
+    (("lava-lou", "lava lou", "lavalou", "lava-loi", "lava loi", "lavaloi"),
+     50, 30),
+    (("tanque",), 50, 60),
+    (("espaldar",), 75, 90),
+    (("mictorio", "mictório", "urinol"), 50, 60),
+    (("sanita", "retrete"), 90, 90),
+    (("lavatorio", "lavatório"), 40, 30),
+    (("bide", "bidé"), 40, 30),
+    (("chuveiro", "duche"), 40, 30),
+    (("banheira",), 40, 60),
 ]
+
+
+def _anexo_xiv(nome):
+    nome = nome.lower()
+    for palavras, dn, q in APARELHOS:
+        for palavra in palavras:
+            if palavra in nome:
+                return dn, q
+    return None, None
 
 
 def dn_min_ramal(nome):
     """DN mínimo do ramal pelo nome do aparelho; None se não reconhecer."""
+    return _anexo_xiv(nome)[0]
+
+
+def caudal_aparelho(nome):
+    """Caudal de descarga (l/min); None se não reconhecer."""
+    return _anexo_xiv(nome)[1]
+
+
+def e_sanita(nome):
     nome = nome.lower()
-    for palavras, dn in DN_RAMAL:
-        for palavra in palavras:
-            if palavra in nome:
-                return dn
-    return None
+    return "sanita" in nome or "retrete" in nome
 
 
 # ============================================================
@@ -115,6 +139,362 @@ def avisos_caixa(dados):
     if i is not None and i > INCLINACAO_MAX + 1e-6:
         avisos.append("inclinação acima de 4%")
     return avisos
+
+
+# ============================================================
+# AGRUPAR APARELHOS
+# ============================================================
+
+def agrupar(aparelhos):
+    """
+    aparelhos: {id: dict(ponto, sala, sanita, destino)}
+    sala é o compartimento, ou None se o modelo não o souber.
+
+    Devolve grupos com um só destino, só de sanitas ou só de águas de
+    sabão: [dict(ids, sanitas, destino)]
+    """
+    # 1. Compartimentos; sem Room, junta vizinhos próximos
+    salas = {}
+    soltos = []
+    for i in sorted(aparelhos):
+        if aparelhos[i]["sala"] is None:
+            soltos.append(i)
+        else:
+            salas.setdefault(aparelhos[i]["sala"], []).append(i)
+    conjuntos = [salas[k] for k in sorted(salas)]
+    while soltos:
+        grupo = [soltos.pop(0)]
+        for g in grupo:             # a lista cresce durante o ciclo
+            perto = [o for o in soltos if distancia(
+                aparelhos[o]["ponto"], aparelhos[g]["ponto"]) <= DIST_GRUPO]
+            for o in perto:
+                soltos.remove(o)
+                grupo.append(o)
+        conjuntos.append(grupo)
+
+    # 2. Separar sanitas de águas de sabão. Vai tudo para o destino mais
+    #    frequente, exceto quem está longe dos outros e tem outro mais perto
+    grupos = []
+    for conjunto in conjuntos:
+        for sanitas in (False, True):
+            ids = [i for i in conjunto if aparelhos[i]["sanita"] == sanitas]
+            if not ids:
+                continue
+            destinos = [aparelhos[i]["destino"] for i in ids]
+            destino = max(sorted(set(destinos)), key=destinos.count)
+            perto = [i for i in ids if aparelhos[i]["destino"] == destino]
+            por_destino = {destino: perto}
+            for i in ids:
+                if i in perto:
+                    continue
+                d = min([distancia(aparelhos[i]["ponto"],
+                                   aparelhos[j]["ponto"]) for j in perto])
+                alvo = (destino if d <= DIST_ISOLADO
+                        else aparelhos[i]["destino"])
+                por_destino.setdefault(alvo, [])
+                por_destino[alvo] = por_destino[alvo] + [i]
+            for alvo in sorted(por_destino):
+                grupos.append({"ids": por_destino[alvo], "sanitas": sanitas,
+                               "destino": alvo})
+    return grupos
+
+
+# ============================================================
+# TRAÇADO DOS RAMAIS (em planta, com ligações a 45°)
+# ============================================================
+
+FOLGA = 0.08             # distância mínima entre eixos de ramais
+PERTO_DESTINO = 0.35     # aqui é normal os ramais aproximarem-se
+
+
+def comprimento(linha):
+    return sum([distancia(linha[n], linha[n + 1])
+                for n in range(len(linha) - 1)])
+
+
+def _dist_ponto_seg(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    n = dx * dx + dy * dy
+    t = 0.0
+    if n > 0:
+        t = max(0.0, min(1.0, (
+            (p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / n))
+    return distancia(p, (a[0] + t * dx, a[1] + t * dy))
+
+
+def _dist_segs(a, b, c, d):
+    def lado(p, q, r):
+        return ((q[0] - p[0]) * (r[1] - p[1])
+                - (q[1] - p[1]) * (r[0] - p[0]))
+    if (lado(a, b, c) * lado(a, b, d) < 0
+            and lado(c, d, a) * lado(c, d, b) < 0):
+        return 0.0
+    return min(_dist_ponto_seg(a, c, d), _dist_ponto_seg(b, c, d),
+               _dist_ponto_seg(c, a, b), _dist_ponto_seg(d, a, b))
+
+
+def _segmentos(linha):
+    return [(linha[n], linha[n + 1]) for n in range(len(linha) - 1)
+            if distancia(linha[n], linha[n + 1]) > 1e-6]
+
+
+def _fora_do_circulo(linha, centro, raio):
+    """A linha sem o pedaço final que está junto ao centro."""
+    linha = list(linha)
+    while len(linha) > 1 and distancia(linha[-1], centro) < raio:
+        a, b = linha[-2], linha[-1]
+        if distancia(a, centro) <= raio:
+            linha.pop()
+            continue
+        dentro, fora = 1.0, 0.0
+        for _ in range(25):
+            t = (dentro + fora) / 2
+            p = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            if distancia(p, centro) < raio:
+                dentro = t
+            else:
+                fora = t
+        linha[-1] = (a[0] + (b[0] - a[0]) * fora,
+                     a[1] + (b[1] - a[1]) * fora)
+        break
+    return linha
+
+
+def conflitos(linha, outras, centro, raio):
+    """
+    Troços da linha que cruzam ou encostam às outras, sem contar o que
+    se passa junto ao centro (o destino ou a entrada no ramal).
+    """
+    n = 0
+    meus = _segmentos(_fora_do_circulo(linha, centro, raio))
+    for outra in outras:
+        for c, d in _segmentos(_fora_do_circulo(outra, centro, raio)):
+            n += len([1 for a, b in meus if _dist_segs(a, b, c, d) < FOLGA])
+    return n
+
+
+def _entradas(s, h, c):
+    """
+    Caminhos possíveis do aparelho (s, h) até ao ramal h = c, sempre a
+    entrar a 45° no sentido do escoamento.
+
+    k é o desvio inicial a 45°: para o lado do destino, ou para o lado
+    contrário se for negativo, para contornar outro ramal.
+    """
+    dh = abs(h - c)
+    livre = s - abs(c)
+    if dh < 0.02:
+        return [[(s, h), (s, c)]] if livre >= -1e-9 else []
+    sinal = 1.0 if h > c else -1.0
+    caminhos = []
+    for k in (0.0, 0.25, 0.5, -0.25, -0.5, -0.8):
+        for dm in (0.15, 0.3, dh - abs(k), livre - k):
+            if (dm < 0.1 or abs(k) + dm > dh + 1e-9
+                    or k + dm > livre + 1e-9):
+                continue
+            if k < 0 and dh - abs(k) - dm < 0.1:
+                continue        # sem troço reto a meio, a curva seria de 90°
+            caminhos.append([(s, h), (s - k, h - sinal * abs(k)),
+                             (s - k, c + sinal * dm), (s - k - dm, c)])
+    if not caminhos and c == 0 and livre >= 0:
+        # Em frente ao destino: entra nele diretamente
+        caminhos.append([(s, h), (0.0, 0.0)])
+    return caminhos
+
+
+def _tronco(pts, c, obstaculos, para_xy):
+    """
+    Um ramal ao longo de um eixo. pts: {id: (s, h)}, com s a distância ao
+    destino ao longo do eixo e h o afastamento. O ramal corre em h = c e
+    entra no destino com um troço final a 45°. None se não for possível.
+    """
+    fim = abs(c)
+    destino = para_xy((0.0, 0.0))
+    individuais = {}
+    entrada = {}
+    custo = 0.0
+    n_conflitos = 0
+
+    for i in sorted(pts, key=lambda k: (pts[k][0], abs(pts[k][1] - c))):
+        s, h = pts[i]
+        melhor = None
+        for o in _entradas(s, h, c):
+            xy = [para_xy(q) for q in o]
+            n = (conflitos(xy, individuais.values(), xy[-1], 0.15)
+                 + 50 * conflitos(xy, obstaculos, destino, PERTO_DESTINO))
+            v = comprimento(o) + 2.0 * n
+            if melhor is None or v < melhor[0] - 1e-9:
+                melhor = (v, xy, o[-1][0], n)
+        if melhor is None:
+            return None
+        custo += melhor[0]
+        n_conflitos += melhor[3]
+        individuais[i] = melhor[1]
+        entrada[i] = melhor[2]
+
+    ordem = sorted(entrada, key=lambda k: -entrada[k])
+
+    # Quem entra diretamente no destino não está a usar o ramal comum
+    if len(ordem) > 1:
+        custo += 3.0 * len([i for i in ordem
+                            if entrada[i] - fim + fim * math.sqrt(2) < 0.10])
+
+    trocos = []
+    for n, i in enumerate(ordem):
+        if n + 1 < len(ordem):
+            pontos = [(entrada[i], c), (entrada[ordem[n + 1]], c)]
+        else:
+            pontos = [(entrada[i], c), (fim, c), (0.0, 0.0)]
+        limpos = [pontos[0]]
+        for q in pontos[1:]:
+            if distancia(q, limpos[-1]) > 1e-6:
+                limpos.append(q)
+        if len(limpos) > 1:
+            linha = [para_xy(q) for q in limpos]
+            alheios = 50 * conflitos(linha, obstaculos, destino,
+                                     PERTO_DESTINO)
+            custo += comprimento(linha) + 2.0 * alheios
+            n_conflitos += alheios
+            trocos.append({"linha": linha, "ids": ordem[:n + 1]})
+
+    return {"custo": custo, "conflitos": n_conflitos, "trocos": trocos,
+            "individuais": individuais}
+
+
+def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=()):
+    """
+    Traça o ramal de um grupo até ao destino (tubo de queda ou caixa).
+    Experimenta os dois eixos do compartimento e vários afastamentos, e
+    fica com o mais curto que não cruze os ramais já traçados.
+
+    angulo: orientação do compartimento, em radianos
+    Devolve dict(individuais, trocos, conflitos). Um troço com um só
+    aparelho ainda é ramal individual; com dois ou mais, é RNI.
+    """
+    cs, sn = math.cos(angulo), math.sin(angulo)
+    melhor = None
+    for eixo in (0, 1):
+        locais = {}
+        for i in pontos:
+            dx, dy = pontos[i][0] - destino[0], pontos[i][1] - destino[1]
+            u, v = dx * cs + dy * sn, -dx * sn + dy * cs
+            locais[i] = (u, v) if eixo == 0 else (v, u)
+        total = {"custo": 0.0, "conflitos": 0, "trocos": [],
+                 "individuais": {}}
+        feitos = list(obstaculos)
+        for lado in (1.0, -1.0):
+            meus = dict([(i, (abs(locais[i][0]), locais[i][1]))
+                         for i in locais if (locais[i][0] >= 0) == (lado > 0)])
+            if not meus:
+                continue
+
+            def para_xy(q, eixo=eixo, lado=lado):
+                u, v = (q[0] * lado, q[1]) if eixo == 0 else (
+                    q[1], q[0] * lado)
+                return (destino[0] + u * cs - v * sn,
+                        destino[1] + u * sn + v * cs)
+
+            afastamentos = set([0.0, 0.25, -0.25, 0.5, -0.5])
+            for i in meus:
+                for d in (-0.3, 0.0, 0.3):
+                    afastamentos.add(round(meus[i][1] + d, 3))
+            opcoes = [_tronco(meus, c, feitos, para_xy)
+                      for c in sorted(afastamentos, key=lambda x: (abs(x), x))]
+            t = min([o for o in opcoes if o], key=lambda o: o["custo"])
+            # Um só ramal por compartimento, sempre que possível
+            total["custo"] += t["custo"] + (3.0 if total["trocos"] else 0.0)
+            total["conflitos"] += t["conflitos"]
+            total["trocos"] += t["trocos"]
+            total["individuais"].update(t["individuais"])
+            feitos += [x["linha"] for x in t["trocos"]]
+            feitos += list(t["individuais"].values())
+        if melhor is None or total["custo"] < melhor["custo"]:
+            melhor = total
+    return melhor
+
+
+def tracar_grupos(grupos, aparelhos, destinos, obstaculos=()):
+    """
+    Traça todos os grupos de um piso. Nos que chegam ao mesmo destino,
+    experimenta a ordem em que se desviam uns dos outros e fica com a
+    que dá menos cruzamentos e menos tubo.
+
+    aparelhos: {id: dict(ponto, angulo, ...)}; destinos: {id: (x, y)}
+    obstaculos: linhas já ocupadas, por exemplo os coletores
+    Devolve [(grupo, ramal)].
+    """
+    por_destino = {}
+    for g in grupos:
+        por_destino.setdefault(g["destino"], []).append(g)
+
+    resultado = []
+    feitos = list(obstaculos)
+
+    for destino in sorted(por_destino):
+        meus = sorted(por_destino[destino],
+                      key=lambda g: (g["sanitas"], -len(g["ids"])))
+        if len(meus) <= 4:
+            ordens = list(itertools.permutations(meus))
+        else:
+            ordens = [meus, sorted(meus, key=lambda g: not g["sanitas"])]
+        melhor = None
+        for ordem in ordens:
+            linhas = list(feitos)
+            ramais = []
+            custo = 0.0
+            for g in ordem:
+                r = tracar_ramal(
+                    dict([(i, aparelhos[i]["ponto"]) for i in g["ids"]]),
+                    destinos[destino], aparelhos[g["ids"][0]]["angulo"],
+                    linhas)
+                linhas += [t["linha"] for t in r["trocos"]]
+                linhas += list(r["individuais"].values())
+                ramais.append((g, r))
+                custo += r["custo"]
+            if melhor is None or custo < melhor[0] - 1e-9:
+                melhor = (custo, ramais, linhas)
+        resultado += melhor[1]
+        feitos = melhor[2]
+    return resultado
+
+
+def tracar_piso(aparelhos, destinos, obstaculos=()):
+    """
+    Agrupa e traça todos os aparelhos de um piso.
+
+    Um aparelho de sabão sozinho no compartimento junta-se ao grupo de
+    sabão mais próximo com o mesmo destino, se isso não criar cruzamentos.
+    """
+    def tracar(grupos):
+        r = tracar_grupos(grupos, aparelhos, destinos, obstaculos)
+        return r, sum([x["conflitos"] for g, x in r])
+
+    grupos = agrupar(aparelhos)
+    resultado, n = tracar(grupos)
+
+    for g in [g for g in grupos if len(g["ids"]) == 1 and not g["sanitas"]]:
+        if g not in grupos:
+            continue
+        ponto = aparelhos[g["ids"][0]]["ponto"]
+        perto = []
+        for o in grupos:
+            if o is g or o["sanitas"] or o["destino"] != g["destino"]:
+                continue
+            d = min([distancia(ponto, aparelhos[i]["ponto"])
+                     for i in o["ids"]])
+            if d <= DIST_ISOLADO:
+                perto.append((d, grupos.index(o)))
+        if not perto:
+            continue
+        o = grupos[min(perto)[1]]
+        novo = [x for x in grupos if x is not g and x is not o]
+        novo.append({"ids": o["ids"] + g["ids"], "sanitas": False,
+                     "destino": o["destino"]})
+        r2, n2 = tracar(novo)
+        if n2 <= n:
+            grupos, resultado, n = novo, r2, n2
+
+    return resultado
 
 
 # ============================================================

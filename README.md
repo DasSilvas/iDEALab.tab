@@ -221,7 +221,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 | Botão | O que faz | Altera |
 |---|---|---|
-| **1-Traçado Esgotos** | Liga as caixas já colocadas à última, calcula as cotas e desenha os eixos | Só linhas de modelo |
+| **1-Traçado Esgotos** | Liga as caixas já colocadas à última, calcula as cotas, traça os ramais por compartimento e desenha os eixos | Só linhas de modelo |
 | **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
 
@@ -232,15 +232,33 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Tubos com o tipo de sistema `Sanitary` e marcados como `Tubo de Queda`, `RNI` ou `Colector`. Os tubos de queda e RNI precisam de `Troço`.
 - Em cada caixa, só o tubo de **saída** fica ligado ao conector. Os de entrada tocam na caixa, sem estarem ligados.
 - O script 1 assume que o ponto de inserção da caixa está na tampa.
+- As caixas e os tubos de queda são colocados pelo projetista antes do script 1.
+- Os compartimentos vêm do *Room* ou do *Space* de cada aparelho. Sem eles, os aparelhos são agrupados pela distância (2 m) e o script avisa.
+- O caudal e o DN de cada aparelho vêm do nome da família ou do type (sanita, lavatório, chuveiro, máquina...).
 
 **Regras**
 
 - Mínimos: tubos de queda 110, coletores 125, ramais individuais pelo anexo XIV do DR 23/95.
+- Ramais individuais verificados a meia secção (art. 214.º), por isso podem ficar acima do mínimo. Para usar secção cheia, pôr `RAMAL_MEIA_SECCAO = False`.
 - O DN não diminui para jusante e é constante em cada tubo de queda. Os ramais individuais só aumentam, nunca reduzem.
 - Traçado a 2%, com aviso acima de 4% e acima de 15 m entre caixas.
 - A altura da caixa é arredondada para baixo, de 5 em 5 cm, para a inclinação nunca ficar abaixo da pretendida.
 
-**Ainda não faz:** criar os tubos, criar os types das caixas por altura, propor a posição das caixas, desviar de sapatas e pluviais.
+**Traçado dos ramais**
+
+- Piso mais baixo: até à caixa mais próxima. Outros pisos: pelo teto falso, até ao tubo de queda mais próximo.
+- Em cada compartimento, um ramal para as águas de sabão e outro só para as sanitas. Com uma só sanita, o ramal é individual.
+- Um aparelho de sabão sozinho, como uma máquina no corredor, junta-se ao ramal de sabão mais próximo, até 2,5 m.
+- Ligações a 45°. Os ramais desviam-se uns dos outros e dos coletores; se não for possível, o script avisa.
+- No tubo de queda, sanitas e águas de sabão entram a alturas diferentes ou com forquilha até 45° (art. 218.º).
+
+**Critérios para colocar caixas e tubos de queda** (ainda à mão)
+
+- Tubos de queda: um por zona de águas, junto à parede exterior e o mais perto possível das sanitas; a descer por um canto do piso de baixo, fora de vãos, bancadas e circulação.
+- Caixas: no exterior, em frente a cada zona de águas ou tubo de queda, e em cada mudança de direção.
+- Coletores: à volta do edifício, afastados de paredes, pilares e alpendres, com 15 m no máximo entre caixas.
+
+**Ainda não faz:** criar os tubos, criar os types das caixas por altura, propor a posição das caixas e dos tubos de queda, desviar de paredes, vigas e sapatas, e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 

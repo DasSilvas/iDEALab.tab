@@ -8,7 +8,7 @@ __author__ = "Joao Ferreira, OE nº 86233"
 # Usa o Dcal do script 2. Depois deste, correr outra vez o 2.
 #
 # Mínimos: tubos de queda 110 e coletores 125 (rpae.d_pvc),
-# ramais individuais pelo anexo XIV (rpae_esgotos).
+# ramais individuais pelo anexo XIV, verificados a meia secção.
 # ============================================================
 
 import os
@@ -72,15 +72,26 @@ def propor(tubos, caixas, avisos):
         if tipo in ("TQ", "RNI"):
             trocos.setdefault((tipo, esg.troco(t)), []).append(t.Id)
 
-    # Ramais individuais: só sobe até ao mínimo, nunca reduz
+    # Ramais individuais: mínimo do anexo XIV e meia secção (art. 214.º).
+    # Só aumenta, nunca reduz.
     for a in esg.obter_aparelhos(doc):
-        nome = "{} {}".format(esg.nome_familia(a), a.Name)
+        nome = esg.nome_completo(a)
         minimo = regras.dn_min_ramal(nome)
         if minimo is None:
             avisos.append("aparelho não reconhecido, sem mínimo aplicado: "
                           "{} (id {})".format(nome, a.Id))
             continue
-        for t in esg.ramal_do_aparelho(a):
+        ramal = esg.ramal_do_aparelho(a)
+        if regras.RAMAL_MEIA_SECCAO and ramal:
+            q = max([esg.caudal(t) for t in ramal])
+            if q <= 0:
+                q = regras.caudal_aparelho(nome)
+            # A menor inclinação do ramal; os troços verticais não contam
+            i = [esg.inclinacao(t) for t in ramal if not esg.vertical(t)]
+            i = min(i) if i else regras.INCLINACAO
+            minimo = max(minimo, rpae.d_pvc(
+                rpae.d_rni(q, inclinacao=i, rugosidade=100)))
+        for t in ramal:
             dn[t.Id] = max(dn[t.Id], minimo)
 
     # O DN não diminui para jusante. Em cada acessório, a jusante está
