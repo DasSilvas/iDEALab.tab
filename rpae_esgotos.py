@@ -76,9 +76,38 @@ def distancia(a, b):
     return math.sqrt((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2)
 
 
-def ligar_caixas(pontos, raiz):
+def entra_bem(caixa, montante, saida):
     """
-    Liga todas as caixas à última (raiz) com o menor comprimento total.
+    Um tubo só pode chegar à caixa pela metade de trás: o ângulo entre a
+    entrada e a saída nunca é inferior a 90°.
+
+    montante: ponto de onde vem o tubo
+    saida: vetor (x, y) da saída da caixa, ou None se não se souber
+    """
+    if saida is None:
+        return True
+    dx, dy = montante[0] - caixa[0], montante[1] - caixa[1]
+    n = math.sqrt(dx * dx + dy * dy) * math.sqrt(
+        saida[0] ** 2 + saida[1] ** 2)
+    return n < 1e-9 or (dx * saida[0] + dy * saida[1]) / n <= 0.005
+
+
+def saidas_caixas(pontos, pai, saida_raiz=None):
+    """{id: vetor da saída}; o da última caixa pode ser None."""
+    r = {}
+    for c in pai:
+        if pai[c] is None:
+            r[c] = saida_raiz
+        else:
+            j = pontos[pai[c]]
+            r[c] = (j[0] - pontos[c][0], j[1] - pontos[c][1])
+    return r
+
+
+def ligar_caixas(pontos, raiz, saida_raiz=None):
+    """
+    Liga todas as caixas à última (raiz) com o menor comprimento total,
+    sem ângulos inferiores a 90° entre a entrada e a saída.
     pontos: {id: (x, y)}
     Devolve (pai, ordem): pai[id] é a caixa a jusante; a ordem vai da
     última caixa para montante.
@@ -86,17 +115,43 @@ def ligar_caixas(pontos, raiz):
     pai = {raiz: None}
     ordem = [raiz]
     while len(ordem) < len(pontos):
+        saidas = saidas_caixas(pontos, pai, saida_raiz)
         melhor = None
         for c in pontos:
             if c in pai:
                 continue
             for j in ordem:
-                d = distancia(pontos[c], pontos[j])
-                if melhor is None or d < melhor[0]:
-                    melhor = (d, c, j)
+                mau = not entra_bem(pontos[j], pontos[c], saidas[j])
+                v = (mau, distancia(pontos[c], pontos[j]))
+                if melhor is None or v < melhor[0]:
+                    melhor = (v, c, j)
         pai[melhor[1]] = melhor[2]
         ordem.append(melhor[1])
     return pai, ordem
+
+
+def numerar_caixas(pontos, pai, raiz):
+    """
+    Ordem de numeração, de montante para jusante: uma caixa tem sempre um
+    número maior do que todas as que descarregam nela, e a última caixa
+    tem o maior. Quando há vários ramos, começa pelo que tem a caixa mais
+    a norte (Y do modelo) e numera-o até ao fim antes de passar ao outro.
+    """
+    filhos = dict([(c, []) for c in pai])
+    for c in pai:
+        if pai[c] is not None:
+            filhos[pai[c]].append(c)
+
+    def ramo(c):
+        """(Y mais a norte, caixas do ramo por ordem)"""
+        ramos = sorted([ramo(f) for f in filhos[c]],
+                       key=lambda r: -r[0])
+        lista = []
+        for y, caixas in ramos:
+            lista += caixas
+        return max([pontos[c][1]] + [r[0] for r in ramos]), lista + [c]
+
+    return ramo(raiz)[1]
 
 
 def cotas_caixas(pontos, tampas, pai, ordem, soleira_raiz,
@@ -203,8 +258,10 @@ def agrupar(aparelhos):
 # TRAÇADO DOS RAMAIS (em planta, com ligações a 45°)
 # ============================================================
 
-FOLGA = 0.08             # distância mínima entre eixos de ramais
-PERTO_DESTINO = 0.35     # aqui é normal os ramais aproximarem-se
+FOLGA = 0.12             # distância mínima entre eixos de ramais
+# Junto ao destino é normal os ramais aproximarem-se
+PERTO_TQ = 0.35          # tubo de queda
+PERTO_CAIXA = 0.42       # caixa de 60x60: daqui para dentro já é a caixa
 
 
 def comprimento(linha):
@@ -302,11 +359,13 @@ def _entradas(s, h, c):
     return caminhos
 
 
-def _tronco(pts, c, obstaculos, para_xy):
+def _tronco(pts, c, obstaculos, para_xy, perto, saida=None):
     """
     Um ramal ao longo de um eixo. pts: {id: (s, h)}, com s a distância ao
     destino ao longo do eixo e h o afastamento. O ramal corre em h = c e
     entra no destino com um troço final a 45°. None se não for possível.
+    perto: raio junto ao destino onde não contam cruzamentos
+    saida: vetor da saída da caixa de destino (ver entra_bem)
     """
     fim = abs(c)
     destino = para_xy((0.0, 0.0))
@@ -314,6 +373,14 @@ def _tronco(pts, c, obstaculos, para_xy):
     entrada = {}
     custo = 0.0
     n_conflitos = 0
+    n_angulos = 0
+
+    def angulo_mau(linha):
+        """1 se a linha chegar à caixa pelo lado da saída."""
+        troco = _segmentos(linha)
+        if not troco or distancia(troco[-1][1], destino) > 1e-6:
+            return 0
+        return 0 if entra_bem(destino, troco[-1][0], saida) else 1
 
     for i in sorted(pts, key=lambda k: (pts[k][0], abs(pts[k][1] - c))):
         s, h = pts[i]
@@ -321,14 +388,16 @@ def _tronco(pts, c, obstaculos, para_xy):
         for o in _entradas(s, h, c):
             xy = [para_xy(q) for q in o]
             n = (conflitos(xy, individuais.values(), xy[-1], 0.15)
-                 + 50 * conflitos(xy, obstaculos, destino, PERTO_DESTINO))
-            v = comprimento(o) + 2.0 * n
+                 + 50 * conflitos(xy, obstaculos, destino, perto))
+            mau = angulo_mau(xy)
+            v = comprimento(o) + 2.0 * n + 200.0 * mau
             if melhor is None or v < melhor[0] - 1e-9:
-                melhor = (v, xy, o[-1][0], n)
+                melhor = (v, xy, o[-1][0], n, mau)
         if melhor is None:
             return None
         custo += melhor[0]
         n_conflitos += melhor[3]
+        n_angulos += melhor[4]
         individuais[i] = melhor[1]
         entrada[i] = melhor[2]
 
@@ -352,24 +421,28 @@ def _tronco(pts, c, obstaculos, para_xy):
         if len(limpos) > 1:
             linha = [para_xy(q) for q in limpos]
             alheios = 50 * conflitos(linha, obstaculos, destino,
-                                     PERTO_DESTINO)
-            custo += comprimento(linha) + 2.0 * alheios
+                                     perto)
+            mau = angulo_mau(linha)
+            custo += comprimento(linha) + 2.0 * alheios + 200.0 * mau
+            n_angulos += mau
             n_conflitos += alheios
             trocos.append({"linha": linha, "ids": ordem[:n + 1]})
 
-    return {"custo": custo, "conflitos": n_conflitos, "trocos": trocos,
-            "individuais": individuais}
+    return {"custo": custo, "conflitos": n_conflitos, "angulos": n_angulos,
+            "trocos": trocos, "individuais": individuais}
 
 
-def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=()):
+def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=(), saida=None,
+                 perto=PERTO_TQ):
     """
     Traça o ramal de um grupo até ao destino (tubo de queda ou caixa).
     Experimenta os dois eixos do compartimento e vários afastamentos, e
     fica com o mais curto que não cruze os ramais já traçados.
 
     angulo: orientação do compartimento, em radianos
-    Devolve dict(individuais, trocos, conflitos). Um troço com um só
-    aparelho ainda é ramal individual; com dois ou mais, é RNI.
+    saida: vetor da saída da caixa de destino (ver entra_bem)
+    Devolve dict(individuais, trocos, conflitos, angulos). Um troço com
+    um só aparelho ainda é ramal individual; com dois ou mais, é RNI.
     """
     cs, sn = math.cos(angulo), math.sin(angulo)
     melhor = None
@@ -379,8 +452,8 @@ def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=()):
             dx, dy = pontos[i][0] - destino[0], pontos[i][1] - destino[1]
             u, v = dx * cs + dy * sn, -dx * sn + dy * cs
             locais[i] = (u, v) if eixo == 0 else (v, u)
-        total = {"custo": 0.0, "conflitos": 0, "trocos": [],
-                 "individuais": {}}
+        total = {"custo": 0.0, "conflitos": 0, "angulos": 0,
+                 "trocos": [], "individuais": {}}
         feitos = list(obstaculos)
         for lado in (1.0, -1.0):
             meus = dict([(i, (abs(locais[i][0]), locais[i][1]))
@@ -394,16 +467,17 @@ def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=()):
                 return (destino[0] + u * cs - v * sn,
                         destino[1] + u * sn + v * cs)
 
-            afastamentos = set([0.0, 0.25, -0.25, 0.5, -0.5])
+            afastamentos = set([0.0, 0.15, -0.15, 0.25, -0.25, 0.5, -0.5])
             for i in meus:
                 for d in (-0.3, 0.0, 0.3):
                     afastamentos.add(round(meus[i][1] + d, 3))
-            opcoes = [_tronco(meus, c, feitos, para_xy)
+            opcoes = [_tronco(meus, c, feitos, para_xy, perto, saida)
                       for c in sorted(afastamentos, key=lambda x: (abs(x), x))]
             t = min([o for o in opcoes if o], key=lambda o: o["custo"])
             # Um só ramal por compartimento, sempre que possível
             total["custo"] += t["custo"] + (3.0 if total["trocos"] else 0.0)
             total["conflitos"] += t["conflitos"]
+            total["angulos"] += t["angulos"]
             total["trocos"] += t["trocos"]
             total["individuais"].update(t["individuais"])
             feitos += [x["linha"] for x in t["trocos"]]
@@ -413,7 +487,7 @@ def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=()):
     return melhor
 
 
-def tracar_grupos(grupos, aparelhos, destinos, obstaculos=()):
+def tracar_grupos(grupos, aparelhos, destinos, obstaculos=(), saidas=None):
     """
     Traça todos os grupos de um piso. Nos que chegam ao mesmo destino,
     experimenta a ordem em que se desviam uns dos outros e fica com a
@@ -421,6 +495,7 @@ def tracar_grupos(grupos, aparelhos, destinos, obstaculos=()):
 
     aparelhos: {id: dict(ponto, angulo, ...)}; destinos: {id: (x, y)}
     obstaculos: linhas já ocupadas, por exemplo os coletores
+    saidas: {id: vetor da saída}, só para caixas
     Devolve [(grupo, ramal)].
     """
     por_destino = {}
@@ -446,7 +521,8 @@ def tracar_grupos(grupos, aparelhos, destinos, obstaculos=()):
                 r = tracar_ramal(
                     dict([(i, aparelhos[i]["ponto"]) for i in g["ids"]]),
                     destinos[destino], aparelhos[g["ids"][0]]["angulo"],
-                    linhas)
+                    linhas, (saidas or {}).get(destino),
+                    PERTO_TQ if saidas is None else PERTO_CAIXA)
                 linhas += [t["linha"] for t in r["trocos"]]
                 linhas += list(r["individuais"].values())
                 ramais.append((g, r))
@@ -458,7 +534,7 @@ def tracar_grupos(grupos, aparelhos, destinos, obstaculos=()):
     return resultado
 
 
-def tracar_piso(aparelhos, destinos, obstaculos=()):
+def tracar_piso(aparelhos, destinos, obstaculos=(), saidas=None):
     """
     Agrupa e traça todos os aparelhos de um piso.
 
@@ -466,8 +542,8 @@ def tracar_piso(aparelhos, destinos, obstaculos=()):
     sabão mais próximo com o mesmo destino, se isso não criar cruzamentos.
     """
     def tracar(grupos):
-        r = tracar_grupos(grupos, aparelhos, destinos, obstaculos)
-        return r, sum([x["conflitos"] for g, x in r])
+        r = tracar_grupos(grupos, aparelhos, destinos, obstaculos, saidas)
+        return r, sum([x["conflitos"] + x["angulos"] for g, x in r])
 
     grupos = agrupar(aparelhos)
     resultado, n = tracar(grupos)

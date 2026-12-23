@@ -249,13 +249,19 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Piso mais baixo: até à caixa mais próxima. Outros pisos: pelo teto falso, até ao tubo de queda mais próximo.
 - Em cada compartimento, um ramal para as águas de sabão e outro só para as sanitas. Com uma só sanita, o ramal é individual.
 - Um aparelho de sabão sozinho, como uma máquina no corredor, junta-se ao ramal de sabão mais próximo, até 2,5 m.
-- Ligações a 45°. Os ramais desviam-se uns dos outros e dos coletores; se não for possível, o script avisa.
+- Ligações a 45°. Os ramais desviam-se uns dos outros e dos coletores; se não for possível, o script avisa. Afastamento mínimo entre eixos: 12 cm.
+- Tudo o que chega a uma caixa (ramais, tubos de queda e coletores) entra pela metade de trás: nunca a menos de 90° da saída. Na última caixa, só é verificado se o tubo de saída já estiver modelado.
 - No tubo de queda, sanitas e águas de sabão entram a alturas diferentes ou com forquilha até 45° (art. 218.º).
+
+**Numeração das caixas**
+
+- De montante para jusante: C1 é a primeira e a última caixa tem o maior número. Nenhuma caixa descarrega numa com número menor.
+- Com vários ramos, começa pelo que tem a caixa mais a norte (Y do modelo) e numera-o até ao fim antes de passar ao seguinte.
 
 **Critérios para colocar caixas e tubos de queda** (ainda à mão)
 
 - Tubos de queda: um por zona de águas, junto à parede exterior e o mais perto possível das sanitas; a descer por um canto do piso de baixo, fora de vãos, bancadas e circulação.
-- Caixas: no exterior, em frente a cada zona de águas ou tubo de queda, e em cada mudança de direção.
+- Caixas: no exterior, em frente a cada zona de águas ou tubo de queda, e em cada mudança de direção. Colocá-las um pouco a jusante dos aparelhos que servem, para os ramais entrarem pela metade de trás.
 - Coletores: à volta do edifício, afastados de paredes, pilares e alpendres, com 15 m no máximo entre caixas.
 
 **Ainda não faz:** criar os tubos, criar os types das caixas por altura, propor a posição das caixas e dos tubos de queda, desviar de paredes, vigas e sapatas, e pluviais.

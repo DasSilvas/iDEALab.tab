@@ -259,6 +259,19 @@ def ligacoes_caixa(doc, caixa):
 # CAIXAS
 # ============================================================
 
+def direcao_saida(doc, caixa):
+    """Vetor (x, y) do tubo de saída já modelado; None se não houver."""
+    p = caixa.Location.Point
+    for tubo in ligacoes_caixa(doc, caixa)[0]:
+        vetores = [(c.Origin.X - p.X, c.Origin.Y - p.Y)
+                   for c in conectores(tubo)]
+        if vetores:
+            v = max(vetores, key=lambda u: u[0] ** 2 + u[1] ** 2)
+            if v[0] ** 2 + v[1] ** 2 > 0.01:
+                return v
+    return None
+
+
 def altura_caixa(doc, caixa):
     """Altura do type da caixa, em metros."""
     tipo = doc.GetElement(caixa.GetTypeId())

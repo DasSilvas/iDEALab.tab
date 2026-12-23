@@ -107,6 +107,27 @@ def mais_perto(ponto, alvos):
     return min(alvos, key=lambda i: regras.distancia(ponto, alvos[i]))
 
 
+def caixa_do_tubo_de_queda(ponto, caixas, saidas):
+
+    """
+    (caixa, ângulo certo?). A mais próxima onde o tubo entra pela metade de
+    trás, desde que não fique mais de 3 m além da mais próxima de todas.
+    """
+
+    perto = mais_perto(ponto, caixas)
+    limite = regras.distancia(ponto, caixas[perto]) + 3.0
+
+    boas = dict([
+        (c, caixas[c]) for c in caixas
+        if regras.distancia(ponto, caixas[c]) <= limite
+        and regras.entra_bem(caixas[c], ponto, saidas[c])])
+
+    if boas:
+        return mais_perto(ponto, boas), True
+
+    return perto, False
+
+
 def ler_aparelhos(caixas, quedas, avisos):
 
     """
@@ -255,9 +276,12 @@ def escrever_ramal(grupo, r, aparelhos, titulo):
             len(t["ids"]), q, regras.comprimento(t["linha"]), anterior))
 
 
-def tracar_ramais(pisos, caixas, quedas, coletores, avisos):
+def tracar_ramais(pisos, caixas, saidas, quedas, coletores, avisos):
 
-    """caixas: {id: (ponto, nome, soleira)}; coletores: linhas em planta"""
+    """
+    caixas: {id: (ponto, nome, soleira)}; saidas: {id: vetor da saída}
+    coletores: linhas em planta
+    """
 
     linhas = []
 
@@ -269,7 +293,8 @@ def tracar_ramais(pisos, caixas, quedas, coletores, avisos):
         ramais = regras.tracar_piso(
             aparelhos,
             dict([(i, alvos[i][0]) for i in alvos]),
-            coletores if piso is None else [])
+            coletores if piso is None else [],
+            saidas if piso is None else None)
 
         for g, r in ramais:
 
@@ -290,6 +315,10 @@ def tracar_ramais(pisos, caixas, quedas, coletores, avisos):
             if r["conflitos"]:
                 avisos.append("{}: há ramais que se cruzam ou encostam, "
                               "rever à mão".format(titulo))
+
+            if r["angulos"]:
+                avisos.append("{}: chega à caixa com menos de 90° para a "
+                              "saída, mudar a caixa ou o ramal".format(titulo))
 
     return linhas
 
@@ -355,14 +384,21 @@ def principal():
     raiz = ultima.Id
     soleira = tampas[raiz] - esg.altura_caixa(doc, ultima)
 
-    pai, ordem = regras.ligar_caixas(pontos, raiz)
+    # Só se sabe para onde sai a última caixa se o tubo já existir
+    saida_raiz = esg.direcao_saida(doc, ultima)
+
+    pai, ordem = regras.ligar_caixas(pontos, raiz, saida_raiz)
+    saidas = regras.saidas_caixas(pontos, pai, saida_raiz)
     cotas = regras.cotas_caixas(pontos, tampas, pai, ordem, soleira)
 
-    numero = dict([(c, "C{}".format(n)) for n, c in enumerate(ordem)])
+    # Numeração de montante para jusante; a última caixa tem o maior número
+    ordem = regras.numerar_caixas(pontos, pai, raiz)
+    numero = dict([(c, "C{}".format(n + 1)) for n, c in enumerate(ordem)])
     linhas = []
     n_avisos = 0
 
-    print("CAIXAS (C0 é a última; cotas do modelo, em metros)")
+    print("CAIXAS, de montante para jusante ({} é a última; cotas do modelo, "
+          "em metros)".format(numero[raiz]))
     print("Assume que o ponto de inserção da caixa está na tampa.")
 
     for c in ordem:
@@ -383,7 +419,14 @@ def principal():
         if 0 < d["altura"] <= 1.0:
             texto += " | planta mín. {:.2f} m".format(0.8 * d["altura"])
 
-        for aviso in regras.avisos_caixa(d):
+        problemas = regras.avisos_caixa(d)
+
+        if pai[c] is not None and not regras.entra_bem(
+                pontos[pai[c]], pontos[c], saidas[pai[c]]):
+            problemas.append("entra em {} com menos de 90° para a "
+                             "saída".format(numero[pai[c]]))
+
+        for aviso in problemas:
             texto += " | AVISO: " + aviso
             n_avisos += 1
 
@@ -398,10 +441,14 @@ def principal():
 
     for i in quedas:
         ponto, nome = quedas[i]
-        c = mais_perto(ponto, pontos)
+        c, angulo_certo = caixa_do_tubo_de_queda(ponto, pontos, saidas)
         comp = regras.distancia(ponto, pontos[c])
         print("{} -> {} | {:.2f} m".format(nome, numero[c], comp))
         linhas += subir([ponto, pontos[c]], 0.0, cotas[c]["soleira"])
+
+        if not angulo_certo:
+            avisos.append("{} chega a {} com menos de 90° para a saída, mudar "
+                          "a caixa".format(nome, numero[c]))
 
     # Até aqui só há coletores: os ramais enterrados desviam-se deles
     coletores = [[a[:2], b[:2]] for a, b in linhas]
@@ -411,7 +458,12 @@ def principal():
         pisos,
         dict([(c, (pontos[c], numero[c], cotas[c]["soleira"]))
               for c in ordem]),
-        quedas, coletores, avisos)
+        saidas, quedas, coletores, avisos)
+
+    if saida_raiz is None:
+        print("")
+        print("Em {} não foi verificado o ângulo de 90°: a última caixa ainda "
+              "não tem tubo de saída.".format(numero[raiz]))
 
     lidos = [a for p in pisos.values() for a in p.values()]
 
