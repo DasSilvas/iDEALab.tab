@@ -244,6 +244,15 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Traçado a 2%, com aviso acima de 4% e acima de 15 m entre caixas.
 - A altura da caixa é arredondada para baixo, de 5 em 5 cm, para a inclinação nunca ficar abaixo da pretendida.
 
+**Cálculo** (páginas de: Vítor Pedroso, *Manual dos Sistemas Prediais de Distribuição e Drenagem de Águas*)
+
+- Caudal de cálculo (p. 272): até 2 aparelhos, igual ao acumulado. Com mais, a curva do regulamento.
+- Uso simultâneo (p. 272): em balneários, internatos e quartéis, os aparelhos contam por inteiro. Ligar o parâmetro Sim/Não `Uso Simultaneo` no aparelho ou no *Room* (o do aparelho vale mais). Sem ele, conta como habitação, e o script avisa se o *Room* tiver "Balneário" no nome.
+- Taxa de ocupação dos tubos de queda, só com ventilação primária (p. 279): 1/5 em DN90, 1/6 em DN110 e DN125, 1/7 acima. Se passar, o script avisa e propõe o DN que chega. O valor é gravado em `Taxa Ocupacao`, se o parâmetro existir (Número, facultativo).
+- Autolimpeza dos coletores (p. 273): aviso abaixo de 2,45 Pa ou de 0,6 m/s.
+- Tubo de queda até à face da caixa (p. 229-231): no máximo 10 x DN. O script 1 avisa.
+- Mais prudente do que o livro: rugosidade 100 em vez de 120 no PVC, e RNI calculados sempre a 1%.
+
 **Traçado dos ramais**
 
 - Piso mais baixo: até à caixa mais próxima. Outros pisos: pelo teto falso, até ao tubo de queda mais próximo.

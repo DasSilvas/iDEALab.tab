@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 """ Regras e contas dos esgotos, sem dependência do Revit.
 Unidades: metros, mm nos diâmetros, l/min nos caudais, inclinação em m/m.
-Base: Decreto Regulamentar n.º 23/95 e critérios do projetista.
+Base: Decreto Regulamentar n.º 23/95, critérios do projetista e
+[VP] Vítor Pedroso, Manual dos Sistemas Prediais de Distribuição e
+Drenagem de Águas (as páginas indicadas são as do livro).
 """
 
 import itertools
 import math
+
+import rpae
 
 # ============================================================
 # CRITÉRIOS (alterar aqui)
@@ -17,6 +21,23 @@ INCLINACAO_MAX = 0.04    # art. 214.º e 246.º
 DIST_MAX_CAIXAS = 15.0   # art. 249.º
 PASSO_ALTURA = 0.05      # alturas de caixa de 5 em 5 cm
 H_D_MAX = 0.5            # meia secção, art. 214.º e 246.º
+
+# Autolimpeza dos coletores [VP p. 273]
+TENSAO_MIN = 2.45        # Pa
+VELOCIDADE_MIN = 0.6     # m/s; com muitas gorduras, 1.2
+
+# Taxa de ocupação máxima só com ventilação primária [VP p. 279, quadro
+# CLIII]: (DN até, taxa). Com ventilação secundária seria 1/3.
+TAXAS = [(50, 1 / 3.0), (75, 1 / 4.0), (100, 1 / 5.0), (125, 1 / 6.0),
+         (9999, 1 / 7.0)]
+
+# Diâmetros interiores de PVC [VP p. 281, quadro CLIV]
+D_INTERIOR = {50: 45.6, 75: 70.6, 90: 85.6, 110: 105.1, 125: 119.5,
+              140: 133.9, 160: 153.0, 200: 191.4, 250: 239.4}
+
+# Distância máxima do tubo de queda à face da caixa, em diâmetros
+# (art. 236.º) [VP p. 229-231]
+DIST_TQ_CAIXA = 10
 
 # Ramais individuais a meia secção (art. 214.º). Só pôr False se o sifão
 # respeitar a distância à secção ventilada do anexo XVI.
@@ -576,6 +597,76 @@ def tracar_piso(aparelhos, destinos, obstaculos=(), saidas=None):
 # ============================================================
 # DIÂMETROS
 # ============================================================
+
+def caudal_calculo(acumulado, n=None, n_sim=0, q_sim=0.0):
+    """
+    Caudal de cálculo, em l/min [VP p. 272].
+
+    - até 2 aparelhos: igual ao acumulado, sem simultaneidade
+    - aparelhos de uso simultâneo (balneários, internatos, quartéis):
+      contam por inteiro
+    - os restantes: curva do regulamento
+
+    n: número de aparelhos a montante (None se não se souber)
+    n_sim, q_sim: quantos são de uso simultâneo, e o caudal deles
+    """
+    q_sim = min(q_sim, acumulado)
+    outros = acumulado - q_sim
+    if n is None or n - n_sim > 2:
+        outros = rpae.q_cal(outros) if outros > 0 else 0.0
+    return min(acumulado, q_sim + outros)
+
+
+def taxa_maxima(dn):
+    """Taxa de ocupação máxima só com ventilação primária."""
+    for limite, taxa in TAXAS:
+        if dn <= limite:
+            return taxa
+
+
+def taxa_ocupacao(q, d_interior):
+    """Parte da secção do tubo de queda ocupada pela água [VP p. 280]."""
+    return (q / (0.019 * d_interior ** (8 / 3.0))) ** 0.6
+
+
+def d_cal_tq(q):
+    """
+    Diâmetro interior necessário no tubo de queda, com a taxa máxima do
+    tamanho que resulta: 1/6 até DN125, 1/7 acima.
+    """
+    d = rpae.d_tq(q, taxa_maxima(125))
+    if rpae.d_pvc(d, "tq") > 125:
+        d = rpae.d_tq(q, taxa_maxima(160))
+    return d
+
+
+def aviso_ocupacao(q, dn, d_interior):
+    """Texto do aviso se a ventilação primária não chegar; None se chegar."""
+    taxa, maxima = taxa_ocupacao(q, d_interior), taxa_maxima(dn)
+    if taxa <= maxima + 0.001:
+        return None
+    maior = max(rpae.d_pvc(d_cal_tq(q), "tq"), dn)
+    texto = ("DN{} com {:.1f}% de ocupação, máximo {:.1f}%: a ventilação "
+             "primária não chega. ".format(dn, taxa * 100, maxima * 100))
+    if maior > dn:
+        texto += "Subir para DN{}, dividir".format(maior)
+    else:
+        texto += "Aumentar o tubo, dividir"
+    texto += " o caudal por dois tubos de queda"
+    if taxa <= 1 / 3.0:
+        texto += " ou pôr ventilação secundária"
+    return texto
+
+
+def distancia_a_face(ponto, centro, meia_x, meia_y):
+    """Distância do ponto à face da caixa, na direção do centro."""
+    dx, dy = abs(ponto[0] - centro[0]), abs(ponto[1] - centro[1])
+    escala = max(dx / meia_x if meia_x > 0 else 9e9 if dx else 0,
+                 dy / meia_y if meia_y > 0 else 9e9 if dy else 0)
+    if escala <= 1:
+        return 0.0
+    return distancia(ponto, centro) * (1 - 1.0 / escala)
+
 
 def dn_a_jusante(dn, juncoes, trocos):
     """

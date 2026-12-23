@@ -172,6 +172,7 @@ def ler_aparelhos(caixas, quedas, avisos):
         pisos.setdefault(piso, {})[a.Id] = {
             "ponto": ponto, "nome": nome, "q": q or 0, "angulo": angulo,
             "sanita": regras.e_sanita(nome), "sala": esg.sala(a),
+            "simultaneo": esg.uso_simultaneo(a) is True,
             "destino": mais_perto(ponto, caixas if piso is None
                                   else pontos_tq)}
 
@@ -195,6 +196,16 @@ def dn_individual(a):
 
     return max(minimo, rpae.d_pvc(rpae.d_rni(
         a["q"], inclinacao=regras.INCLINACAO, rugosidade=100)))
+
+
+def q_calculo(aparelhos):
+
+    """Caudal de cálculo de uma lista de aparelhos."""
+
+    sim = [a["q"] for a in aparelhos if a["simultaneo"]]
+
+    return regras.caudal_calculo(
+        sum([a["q"] for a in aparelhos]), len(aparelhos), len(sim), sum(sim))
 
 
 def subir(linha, base, cota):
@@ -264,7 +275,8 @@ def escrever_ramal(grupo, r, aparelhos, titulo):
             continue
 
         # Mesmo critério do botão 2: RNI calculados a 1%
-        opcoes = [rpae.d_pvc(rpae.d_rni(rpae.q_cal(q), rugosidade=100))]
+        opcoes = [rpae.d_pvc(rpae.d_rni(
+            q_calculo([aparelhos[i] for i in t["ids"]]), rugosidade=100))]
         opcoes += [dn[i] or 0 for i in t["ids"]]
 
         if set(ids_anteriores) & set(t["ids"]):
@@ -300,6 +312,10 @@ def tracar_ramais(pisos, caixas, saidas, quedas, coletores, avisos):
 
             nome = alvos[g["destino"]][1]
 
+            # O grupo pode ter ido para outro destino que não o mais próximo
+            for i in g["ids"]:
+                aparelhos[i]["destino"] = g["destino"]
+
             if piso is None:
                 cota = caixas[g["destino"]][2]
             else:
@@ -321,6 +337,51 @@ def tracar_ramais(pisos, caixas, saidas, quedas, coletores, avisos):
                               "saída, mudar a caixa ou o ramal".format(titulo))
 
     return linhas
+
+
+def escrever_tubos_de_queda(quedas, caixa_tq, caixas, pontos, numero, pisos,
+                            avisos):
+
+    """Diâmetro, taxa de ocupação e distância à caixa."""
+
+    if not quedas:
+        return
+
+    print("")
+    print("TUBOS DE QUEDA: diâmetro, ocupação e distância à face da caixa")
+
+    for i in quedas:
+
+        ponto, nome = quedas[i]
+        c = caixa_tq[i]
+        seus = [a for p in pisos if p is not None
+                for a in pisos[p].values() if a["destino"] == i]
+        q = q_calculo(seus)
+
+        if q <= 0:
+            avisos.append("{} sem aparelhos ligados".format(nome))
+            continue
+
+        dn = rpae.d_pvc(regras.d_cal_tq(q), "tq")
+        taxa = regras.taxa_ocupacao(q, regras.D_INTERIOR[dn])
+        dist = regras.distancia_a_face(ponto, pontos[c],
+                                       *esg.meia_largura(caixas[c]))
+        limite = regras.DIST_TQ_CAIXA * dn / 1000.0
+
+        print("{} | {} l/min, {:.0f} de cálculo | DN{} | ocupação {:.1f}% "
+              "(máximo {:.1f}%) | {:.2f} m até {} (máximo {:.2f})".format(
+                  nome, sum([a["q"] for a in seus]), q, dn, taxa * 100,
+                  regras.taxa_maxima(dn) * 100, dist, numero[c], limite))
+
+        if dist > limite + 0.005:
+            texto = "{} a {:.2f} m de {}, máximo {:.2f} (10 x DN). ".format(
+                nome, dist, numero[c], limite)
+            if dn < 125 and dist <= 1.25 + 0.005:
+                texto += "Em DN125 já cumpre"
+            else:
+                texto += ("Aproximar a caixa ou o tubo de queda, ou pôr "
+                          "ventilação secundária")
+            avisos.append(texto)
 
 
 # ============================================================
@@ -434,6 +495,7 @@ def principal():
 
     avisos = []
     quedas = tubos_de_queda()
+    caixa_tq = {}
 
     if quedas:
         print("")
@@ -442,8 +504,8 @@ def principal():
     for i in quedas:
         ponto, nome = quedas[i]
         c, angulo_certo = caixa_do_tubo_de_queda(ponto, pontos, saidas)
-        comp = regras.distancia(ponto, pontos[c])
-        print("{} -> {} | {:.2f} m".format(nome, numero[c], comp))
+        caixa_tq[i] = c
+        print("{} -> {}".format(nome, numero[c]))
         linhas += subir([ponto, pontos[c]], 0.0, cotas[c]["soleira"])
 
         if not angulo_certo:
@@ -460,10 +522,18 @@ def principal():
               for c in ordem]),
         saidas, quedas, coletores, avisos)
 
+    escrever_tubos_de_queda(quedas, caixa_tq, caixas, pontos, numero, pisos,
+                            avisos)
+
     if saida_raiz is None:
         print("")
         print("Em {} não foi verificado o ângulo de 90°: a última caixa ainda "
               "não tem tubo de saída.".format(numero[raiz]))
+
+    for nome in esg.balnearios_por_decidir(esg.obter_aparelhos(doc)):
+        avisos.append("{}: calculado como habitação. Se os aparelhos forem "
+                      "usados ao mesmo tempo, ligar o parâmetro {}".format(
+                          nome, esg.PARAM_SIMULTANEO))
 
     lidos = [a for p in pisos.values() for a in p.values()]
 

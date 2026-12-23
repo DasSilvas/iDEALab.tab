@@ -23,6 +23,10 @@ NOMES_CAIXA = ["Camara_Inspeccao", "Caixa"]
 # Parâmetro de tipo com a altura da caixa: usa o primeiro que existir
 PARAMS_ALTURA = ["Altura Caixa", "Altura"]
 
+# Parâmetro Sim/Não, no aparelho ou no Room: os aparelhos são usados ao
+# mesmo tempo (balneários, internatos). Sem ele, conta como habitação.
+PARAM_SIMULTANEO = "Uso Simultaneo"
+
 PE = 0.3048
 
 
@@ -101,16 +105,47 @@ def nome_completo(aparelho):
     return "{} {}".format(nome_familia(aparelho), aparelho.Name)
 
 
-def sala(aparelho):
-    """Id do Room ou do Space do aparelho; None se não houver."""
+def elemento_sala(aparelho):
+    """Room ou Space do aparelho; None se não houver."""
     for nome in ["Room", "Space"]:
         try:
             r = getattr(aparelho, nome)
             if r is not None:
-                return str(r.Id)
+                return r
         except:
             pass
     return None
+
+
+def sala(aparelho):
+    r = elemento_sala(aparelho)
+    return str(r.Id) if r is not None else None
+
+
+def uso_simultaneo(aparelho):
+    """
+    True ou False, conforme o parâmetro; None se ninguém o preencheu.
+    O valor do aparelho vale mais do que o do compartimento.
+    """
+    for e in [aparelho, elemento_sala(aparelho)]:
+        p = e.LookupParameter(PARAM_SIMULTANEO) if e is not None else None
+        if p is not None and p.HasValue:
+            return p.AsInteger() == 1
+    return None
+
+
+def balnearios_por_decidir(aparelhos):
+    """Nomes de compartimentos que parecem balneários e não têm escolha."""
+    nomes = set()
+    for a in aparelhos:
+        r = elemento_sala(a)
+        if r is None or uso_simultaneo(a) is not None:
+            continue
+        p = r.get_Parameter(BuiltInParameter.ROOM_NAME)
+        nome = (p.AsString() or "") if p is not None else ""
+        if "balne" in nome.lower():
+            nomes.add(nome)
+    return sorted(nomes)
 
 
 def vertical(tubo):
@@ -255,9 +290,118 @@ def ligacoes_caixa(doc, caixa):
     return saidas, entradas
 
 
+def _vizinhos(elemento):
+    r = []
+    for boca in conectores(elemento):
+        for ref in boca.AllRefs:
+            dono = ref.Owner
+            if dono.Id != elemento.Id and [
+                    c for c in [BuiltInCategory.OST_PipeCurves,
+                                BuiltInCategory.OST_PipeFitting,
+                                BuiltInCategory.OST_PipeAccessory,
+                                BuiltInCategory.OST_PlumbingFixtures]
+                    if e_categoria(dono, c)]:
+                r.append(dono)
+    return r
+
+
+def aparelhos_a_montante(doc, tubos, caixas, caudal_por_nome):
+    """
+    {tubo: (n, n_sim, q_sim)}: quantos aparelhos descarregam em cada tubo,
+    quantos são de uso simultâneo e o caudal destes. Segue a rede de caixa
+    em caixa. Os tubos que não conseguir seguir ficam de fora.
+    """
+    por_id = dict([(c.Id, c) for c in caixas])
+    ligacoes = dict([(c.Id, ligacoes_caixa(doc, c)) for c in caixas])
+    conta = {}
+    totais = {}
+    em_curso = set()
+
+    def soma(a, b):
+        return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+    def do_aparelho(aparelho, tubo):
+        if not uso_simultaneo(aparelho):
+            return (1, 0, 0.0)
+        q = caudal(tubo) if isinstance(tubo, Pipe) else 0.0
+        if q <= 0:
+            q = caudal_por_nome(nome_completo(aparelho)) or 0.0
+        return (1, 1, q)
+
+    def percorrer(raiz):
+        """Conta tudo o que está a montante da raiz e devolve o total."""
+        ordem = [raiz]
+        pai = {raiz.Id: None}
+        valor = {raiz.Id: (0, 0, 0.0)}
+        for e in ordem:             # a lista cresce durante o ciclo
+            if e_categoria(e, BuiltInCategory.OST_PlumbingFixtures):
+                continue
+            for v in _vizinhos(e):
+                if v.Id in pai:
+                    continue
+                pai[v.Id] = e.Id
+                valor[v.Id] = (0, 0, 0.0)
+                if v.Id in por_id:
+                    valor[v.Id] = da_caixa(v.Id)
+                elif e_categoria(v, BuiltInCategory.OST_PlumbingFixtures):
+                    valor[v.Id] = do_aparelho(v, e)
+                ordem.append(v)
+        for e in reversed(ordem):
+            if pai[e.Id] is not None:
+                valor[pai[e.Id]] = soma(valor[pai[e.Id]], valor[e.Id])
+            if isinstance(e, Pipe):
+                conta[e.Id] = valor[e.Id]
+        return valor[raiz.Id]
+
+    def da_caixa(i):
+        if i in totais:
+            return totais[i]
+        if i in em_curso:
+            raise Exception("Há caixas ligadas em círculo: {}.".format(i))
+        em_curso.add(i)
+        total = (0, 0, 0.0)
+        for entrada in ligacoes[i][1]:
+            total = soma(total, percorrer(entrada))
+        em_curso.discard(i)
+        totais[i] = total
+        return total
+
+    for i in por_id:
+        da_caixa(i)
+
+    # Depois da última caixa: tudo leva o total dela
+    for i in por_id:
+        fila = [t for t in ligacoes[i][0] if t.Id not in conta]
+        vistos = set([t.Id for t in fila])
+        for e in fila:
+            if isinstance(e, Pipe):
+                conta[e.Id] = totais[i]
+            for v in _vizinhos(e):
+                if v.Id not in vistos and not e_categoria(
+                        v, BuiltInCategory.OST_PlumbingFixtures):
+                    vistos.add(v.Id)
+                    fila.append(v)
+
+    # Redes que ainda não chegam a uma caixa: a saída é a ponta solta com
+    # mais caudal
+    soltos = [t for t in tubos if caudal(t) > 0
+              and [c for c in conectores(t) if not c.IsConnected]]
+    for t in sorted(soltos, key=lambda x: -caudal(x)):
+        if t.Id not in conta:
+            percorrer(t)
+
+    return dict([(i, conta[i]) for i in conta if conta[i][0] > 0])
+
+
 # ============================================================
 # CAIXAS
 # ============================================================
+
+def meia_largura(caixa):
+    """Metade da largura e do comprimento em planta (x, y), em metros."""
+    bb = caixa.get_BoundingBox(None)
+    return ((bb.Max.X - bb.Min.X) * PE / 2, (bb.Max.Y - bb.Min.Y) * PE / 2)
+
 
 def direcao_saida(doc, caixa):
     """Vetor (x, y) do tubo de saída já modelado; None se não houver."""

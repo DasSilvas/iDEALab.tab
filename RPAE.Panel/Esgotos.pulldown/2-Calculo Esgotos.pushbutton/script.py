@@ -59,7 +59,10 @@ def escrever(tubo, nome, valor):
     tubo.LookupParameter(nome).Set(float(valor))
 
 
-def calcular(tubos):
+def calcular(tubos, montante):
+
+    ocupacao = {}
+    sem_contagem = 0
 
     for t in tubos:
 
@@ -77,11 +80,26 @@ def calcular(tubos):
                 escrever(t, nome, 0)
             continue
 
-        q = rpae.q_cal(acumulado)
+        # Com o diâmetro interior atual do tubo, em mm
+        d_int = t.get_Parameter(
+            BuiltInParameter.RBS_PIPE_INNER_DIAM_PARAM).AsDouble() * 304.8
+
+        if t.Id in montante:
+            q = regras.caudal_calculo(acumulado, *montante[t.Id])
+        else:
+            q = regras.caudal_calculo(acumulado)
+            sem_contagem += 1
+
         escrever(t, "Qcal", q)
 
         if tipo == "TQ":
-            escrever(t, "Dcal", rpae.d_tq(q, taxa_ocupacao=0.17))
+            escrever(t, "Dcal", regras.d_cal_tq(q))
+            taxa = regras.taxa_ocupacao(q, d_int)
+            if t.LookupParameter("Taxa Ocupacao") is not None:
+                escrever(t, "Taxa Ocupacao", taxa)
+            if q > ocupacao.get(esg.troco(t), (0, 0, 0))[0]:
+                dn = int(round(t.Diameter * 304.8))
+                ocupacao[esg.troco(t)] = (q, dn, d_int)
             continue
 
         i = esg.inclinacao(t)
@@ -101,10 +119,6 @@ def calcular(tubos):
             avisos.append("tubo {} com {:.2f}%: acima de 4%".format(
                 t.Id, i * 100))
 
-        # Com o diâmetro interior atual do tubo, em mm
-        d_int = t.get_Parameter(
-            BuiltInParameter.RBS_PIPE_INNER_DIAM_PARAM).AsDouble() * 304.8
-
         tau, v, h_d = rpae.calc_h_over_D(q, d_int, i)
 
         escrever(t, "Tensao Arrastamento", tau)
@@ -114,6 +128,33 @@ def calcular(tubos):
         if h_d > regras.H_D_MAX + 0.001:
             avisos.append("tubo {} com h/D = {:.2f}: acima de meia "
                           "secção".format(t.Id, h_d))
+
+        if tipo == "COL" and (tau < regras.TENSAO_MIN
+                              or v < regras.VELOCIDADE_MIN):
+            avisos.append("tubo {} sem autolimpeza: {:.2f} Pa (mínimo {}) e "
+                          "{:.2f} m/s (mínimo {}). Aumentar a "
+                          "inclinação".format(
+                              t.Id, tau, regras.TENSAO_MIN,
+                              v, regras.VELOCIDADE_MIN))
+
+    print("TUBOS DE QUEDA, só com ventilação primária")
+
+    for nome in sorted(ocupacao):
+        q, dn, d_int = ocupacao[nome]
+        print("{} | DN{} | {:.0f} l/min | ocupação {:.1f}% | máximo "
+              "{:.1f}%".format(nome, dn, q,
+                               regras.taxa_ocupacao(q, d_int) * 100,
+                               regras.taxa_maxima(dn) * 100))
+        aviso = regras.aviso_ocupacao(q, dn, d_int)
+        if aviso:
+            avisos.append("{}: {}".format(nome, aviso))
+
+    print("")
+
+    if sem_contagem:
+        avisos.append("{} tubos sem contagem de aparelhos: a rede não chega "
+                      "a uma caixa ou está interrompida. Usada a curva "
+                      "geral de simultaneidade".format(sem_contagem))
 
 
 def principal():
@@ -145,13 +186,20 @@ def principal():
     try:
         if caixas:
             acumular_caixas(caixas)
+        montante = esg.aparelhos_a_montante(
+            doc, tubos, caixas, regras.caudal_aparelho)
         esg.executar(doc, "Parâmetros dos esgotos",
-                     lambda: calcular(tubos))
+                     lambda: calcular(tubos, montante))
         tg.Assimilate()
     except:
         tg.RollBack()
         print("ERRO, o modelo não foi alterado.")
         raise
+
+    for nome in esg.balnearios_por_decidir(esg.obter_aparelhos(doc)):
+        avisos.append("{}: calculado como habitação. Se os aparelhos forem "
+                      "usados ao mesmo tempo, ligar o parâmetro {}".format(
+                          nome, esg.PARAM_SIMULTANEO))
 
     contagem = {}
     for t in tubos:
