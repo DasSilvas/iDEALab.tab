@@ -301,6 +301,13 @@ def _dist_ponto_seg(p, a, b):
 
 
 def _dist_segs(a, b, c, d):
+    # Longe um do outro: não interessa a distância exata
+    if (min(a[0], b[0]) - max(c[0], d[0]) > 0.3
+            or min(c[0], d[0]) - max(a[0], b[0]) > 0.3
+            or min(a[1], b[1]) - max(c[1], d[1]) > 0.3
+            or min(c[1], d[1]) - max(a[1], b[1]) > 0.3):
+        return 9.0
+
     def lado(p, q, r):
         return ((q[0] - p[0]) * (r[1] - p[1])
                 - (q[1] - p[1]) * (r[0] - p[0]))
@@ -351,7 +358,71 @@ def conflitos(linha, outras, centro, raio):
     return n
 
 
-def _entradas(s, h, c):
+# Espaço para as peças (tê, redução e curva), em metros
+TROCO_45 = 0.37          # último troço a 45° antes do entroncamento
+# Paredes exteriores [(a, b, espessura)], onde os ramais podem entrar para
+# chegar ao tubo de queda, mas não correr ao comprido. Preenchido por quem usa
+PAREDES = []
+
+# Função que diz se um ponto está dentro da casa, neste piso (ou None)
+DENTRO = [None]
+
+# Peso de cruzar outro ramal em planta. Nos pisos de cima passam a alturas
+# diferentes e o cruzamento é aceitável: usar 1
+CRUZAR = [50]
+
+
+_visto = {}
+
+
+def usar_piso(paredes, dentro):
+    """Prepara o traçado de um piso de cima."""
+    PAREDES[:] = paredes
+    DENTRO[0] = dentro
+    CRUZAR[0] = 1
+    _visto.clear()
+
+
+def _dentro(p):
+    # Numa malha de 5 cm, para não repetir contas
+    k = (int(round(p[0] * 20)), int(round(p[1] * 20)))
+    if k not in _visto:
+        _visto[k] = DENTRO[0]((k[0] / 20.0, k[1] / 20.0))
+    return _visto[k]
+
+
+def fora_da_casa(linha):
+    """Metros da linha fora da casa."""
+    if DENTRO[0] is None:
+        return 0.0
+    r = 0.0
+    for a, b in _segmentos(linha):
+        n = int(distancia(a, b) / 0.25) + 1
+        mau = len([1 for i in range(n + 1) if not _dentro(
+            (a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n))])
+        r += distancia(a, b) * mau / (n + 1)
+    return r
+
+
+def na_parede(linha):
+    """Metros da linha que correm ao comprido dentro de uma parede."""
+    r = 0.0
+    for a, b in _segmentos(linha):
+        for c, d, esp in PAREDES:
+            if (_dist_ponto_seg(a, c, d) < esp / 2 + 0.05
+                    and _dist_ponto_seg(b, c, d) < esp / 2 + 0.05
+                    and distancia(a, b) > 0.35):
+                r += distancia(a, b)
+                break
+    return r
+
+
+ENTRE_PECAS = 0.46       # entre entroncamentos seguidos, ou até uma curva
+ATE_TQ = 0.60            # do último entroncamento ao tubo de queda
+RETO_MIN = [0.14]        # troço reto entre duas curvas; sanitas, 0,20
+
+
+def _entradas(s, h, c, minimo=TROCO_45, alvos=()):
     """
     Caminhos possíveis do aparelho (s, h) até ao ramal h = c, sempre a
     entrar a 45° no sentido do escoamento.
@@ -365,22 +436,33 @@ def _entradas(s, h, c):
         return [[(s, h), (s, c)]] if livre >= -1e-9 else []
     sinal = 1.0 if h > c else -1.0
     caminhos = []
-    for k in (0.0, 0.25, 0.5, -0.25, -0.5, -0.8):
-        for dm in (0.15, 0.3, dh - abs(k), livre - k):
-            if (dm < 0.1 or abs(k) + dm > dh + 1e-9
+    # alvos: posições livres no ramal, onde interessa entrar
+    desvios = [0.0, 0.25, 0.5, 0.8, 1.2, -0.25, -0.5, -0.8]
+    desvios += [s - minimo - x for x in alvos if abs(s - minimo - x) > 0.2]
+    for k in desvios:
+        for dm in (minimo, 0.5, dh - abs(k), livre - k):
+            if (dm < minimo - 1e-9 or abs(k) + dm > dh + 1e-9
                     or k + dm > livre + 1e-9):
+                continue
+            if minimo == TROCO_45 and 0.01 < dh - abs(k) - dm < RETO_MIN[0]:
                 continue
             if k < 0 and dh - abs(k) - dm < 0.1:
                 continue        # sem troço reto a meio, a curva seria de 90°
             caminhos.append([(s, h), (s - k, h - sinal * abs(k)),
                              (s - k, c + sinal * dm), (s - k - dm, c)])
+    # Paralelo ao ramal e só depois a 45°: afasta entradas do mesmo sítio
+    if minimo == TROCO_45 and dh >= minimo:
+        for p in (0.5, 1.0):
+            if p + dh <= livre + 1e-9:
+                caminhos.append([(s, h), (s - p, h), (s - p - dh, c)])
     if not caminhos and c == 0 and livre >= 0:
         # Em frente ao destino: entra nele diretamente
         caminhos.append([(s, h), (0.0, 0.0)])
     return caminhos
 
 
-def _tronco(pts, c, obstaculos, para_xy, perto, saida=None):
+def _tronco(pts, c, obstaculos, para_xy, perto, saida=None,
+            minimo=TROCO_45):
     """
     Um ramal ao longo de um eixo. pts: {id: (s, h)}, com s a distância ao
     destino ao longo do eixo e h o afastamento. O ramal corre em h = c e
@@ -403,24 +485,76 @@ def _tronco(pts, c, obstaculos, para_xy, perto, saida=None):
             return 0
         return 0 if entra_bem(destino, troco[-1][0], saida) else 1
 
-    for i in sorted(pts, key=lambda k: (pts[k][0], abs(pts[k][1] - c))):
+    def aperto(s):
+        """Quantas peças ficam perto de mais desta entrada."""
+        if minimo != TROCO_45 or saida is not None:
+            return 0
+        n = len([1 for x in entrada.values() if abs(x - s) < ENTRE_PECAS])
+        if c == 0:
+            return n + (s < ATE_TQ and len(pts) > 1)
+        return n + (s - fim < ENTRE_PECAS and len(pts) > 1)
+
+    def escolher(i):
         s, h = pts[i]
         melhor = None
-        for o in _entradas(s, h, c):
+        folga = ENTRE_PECAS + 0.01
+        alvos = [x + d for x in entrada.values() for d in (folga, -folga)]
+        alvos.append(ATE_TQ + 0.01 if c == 0 else fim + folga)
+        if minimo != TROCO_45 or saida is not None:
+            alvos = []
+        for o in _entradas(s, h, c, minimo, alvos):
             xy = [para_xy(q) for q in o]
             n = (conflitos(xy, individuais.values(), xy[-1], 0.15)
-                 + 50 * conflitos(xy, obstaculos, destino, perto))
+                 + CRUZAR[0] * conflitos(xy, obstaculos, destino, perto))
             mau = angulo_mau(xy)
-            v = comprimento(o) + 2.0 * n + 200.0 * mau
+            v = (comprimento(o) + 2.0 * n + 200.0 * mau
+                 + 10.0 * na_parede(xy) + 30.0 * fora_da_casa(xy)
+                 + 20.0 * aperto(o[-1][0]))
             if melhor is None or v < melhor[0] - 1e-9:
                 melhor = (v, xy, o[-1][0], n, mau)
-        if melhor is None:
-            return None
-        custo += melhor[0]
-        n_conflitos += melhor[3]
-        n_angulos += melhor[4]
-        individuais[i] = melhor[1]
-        entrada[i] = melhor[2]
+        return melhor
+
+    # Quem escolhe primeiro: o mais perto do destino ou o mais perto do
+    # ramal. Fica a ordem que der melhor resultado
+    melhores = None
+    for por_ordem in (
+            sorted(pts, key=lambda k: (pts[k][0], abs(pts[k][1] - c))),
+            sorted(pts, key=lambda k: (abs(pts[k][1] - c), pts[k][0]))):
+        individuais.clear()
+        entrada.clear()
+        escolha = {}
+        # A primeira volta escolhe por ordem; as outras reveem cada
+        # aparelho em função do que os outros escolheram
+        for volta in range(3):
+            mudou = False
+            for i in por_ordem:
+                individuais.pop(i, None)
+                entrada.pop(i, None)
+                novo = escolher(i)
+                if novo is None:
+                    return None
+                mudou = (mudou or i not in escolha
+                         or novo[1] != escolha[i][1])
+                escolha[i] = novo
+                individuais[i] = novo[1]
+                entrada[i] = novo[2]
+            if not mudou:
+                break
+        total = sum([e[0] for e in escolha.values()])
+        if melhores is None or total < melhores[0] - 1e-9:
+            melhores = (total, escolha)
+
+    escolha = melhores[1]
+    individuais.clear()
+    entrada.clear()
+    for i in escolha:
+        individuais[i] = escolha[i][1]
+        entrada[i] = escolha[i][2]
+
+    for i in escolha:
+        custo += escolha[i][0]
+        n_conflitos += escolha[i][3]
+        n_angulos += escolha[i][4]
 
     ordem = sorted(entrada, key=lambda k: -entrada[k])
 
@@ -441,10 +575,11 @@ def _tronco(pts, c, obstaculos, para_xy, perto, saida=None):
                 limpos.append(q)
         if len(limpos) > 1:
             linha = [para_xy(q) for q in limpos]
-            alheios = 50 * conflitos(linha, obstaculos, destino,
-                                     perto)
+            alheios = CRUZAR[0] * conflitos(linha, obstaculos, destino,
+                                            perto)
             mau = angulo_mau(linha)
-            custo += comprimento(linha) + 2.0 * alheios + 200.0 * mau
+            custo += (comprimento(linha) + 2.0 * alheios + 200.0 * mau
+                      + 10.0 * na_parede(linha) + 30.0 * fora_da_casa(linha))
             n_angulos += mau
             n_conflitos += alheios
             trocos.append({"linha": linha, "ids": ordem[:n + 1]})
@@ -488,12 +623,18 @@ def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=(), saida=None,
                 return (destino[0] + u * cs - v * sn,
                         destino[1] + u * sn + v * cs)
 
-            afastamentos = set([0.0, 0.15, -0.15, 0.25, -0.25, 0.5, -0.5])
+            afastamentos = set([0.0, 0.4, -0.4, 0.6, -0.6])
             for i in meus:
-                for d in (-0.3, 0.0, 0.3):
-                    afastamentos.add(round(meus[i][1] + d, 3))
-            opcoes = [_tronco(meus, c, feitos, para_xy, perto, saida)
-                      for c in sorted(afastamentos, key=lambda x: (abs(x), x))]
+                for d in (-0.4, 0.0, 0.4):
+                    afastamentos.add(round(meus[i][1] + d, 1))
+            afastamentos = sorted([x for x in afastamentos if x == 0
+                                   or abs(x) >= TROCO_45],
+                                  key=lambda x: (abs(x), x))
+            for minimo in (TROCO_45, 0.1):
+                opcoes = [_tronco(meus, c, feitos, para_xy, perto, saida,
+                                  minimo) for c in afastamentos]
+                if [o for o in opcoes if o]:
+                    break
             t = min([o for o in opcoes if o], key=lambda o: o["custo"])
             # Um só ramal por compartimento, sempre que possível
             total["custo"] += t["custo"] + (3.0 if total["trocos"] else 0.0)
@@ -539,6 +680,7 @@ def tracar_grupos(grupos, aparelhos, destinos, obstaculos=(), saidas=None):
             ramais = []
             custo = 0.0
             for g in ordem:
+                RETO_MIN[0] = 0.20 if g["sanitas"] else 0.14
                 r = tracar_ramal(
                     dict([(i, aparelhos[i]["ponto"]) for i in g["ids"]]),
                     destinos[destino], aparelhos[g["ids"][0]]["angulo"],
@@ -614,7 +756,7 @@ def caudal_calculo(acumulado, n=None, n_sim=0, q_sim=0.0):
     outros = acumulado - q_sim
     if n is None or n - n_sim > 2:
         outros = rpae.q_cal(outros) if outros > 0 else 0.0
-    return min(acumulado, q_sim + outros)
+    return float(min(acumulado, q_sim + outros))
 
 
 def taxa_maxima(dn):

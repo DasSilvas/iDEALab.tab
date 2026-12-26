@@ -1,0 +1,251 @@
+# -*- coding: utf-8 -*-
+""" Criação de tubos de esgoto no Revit: cadeias de tubos com curvas e
+entroncamentos. Pontos em metros, (x, y, z). Só dentro de uma transação.
+"""
+
+import math
+
+from Autodesk.Revit.DB import *
+from Autodesk.Revit.DB.Plumbing import (Pipe, PipeType, PipingSystemType,
+                                        PlumbingUtils)
+
+import esgotos as esg
+
+PE = esg.PE
+TIPO_TUBO = "PVC"
+
+
+def por_nome(doc, classe, nome):
+    for e in FilteredElementCollector(doc).OfClass(classe):
+        if Element.Name.GetValue(e) == nome:
+            return e
+    raise Exception("Falta no projeto: {}.".format(nome))
+
+
+def por(e, nome, valor):
+    p = e.LookupParameter(nome)
+    if p is None or p.IsReadOnly:
+        raise Exception("Parâmetro em falta ou bloqueado: {} (id {}).".format(
+            nome, e.Id))
+    p.Set(valor)
+
+
+def por_marca(e, valor):
+    e.get_Parameter(BuiltInParameter.ALL_MODEL_MARK).Set(valor)
+
+
+def xyz(p):
+    return XYZ(p[0] / PE, p[1] / PE, p[2] / PE)
+
+
+def nivel(doc, z):
+    """O nível mais próximo da cota, em metros."""
+    return min(list(FilteredElementCollector(doc).OfClass(Level)),
+               key=lambda n: abs(n.Elevation * PE - z))
+
+
+def boca(e, ponto):
+    """Conector livre do elemento mais próximo do ponto (XYZ)."""
+    livres = [c for c in esg.conectores(e) if not c.IsConnected]
+    if not livres:
+        raise Exception("tubo {} sem ponta livre".format(e.Id))
+    return min(livres, key=lambda c: c.Origin.DistanceTo(ponto))
+
+
+class Rede(object):
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.tipo = por_nome(doc, PipeType, TIPO_TUBO)
+        self.sistema = por_nome(doc, PipingSystemType, esg.SISTEMA)
+        self.feitos = []        # (tubo, sentido) para conferir
+
+    def tubo(self, a, b, dn):
+        t = Pipe.Create(self.doc, self.sistema.Id, self.tipo.Id,
+                        nivel(self.doc, b[2]).Id, xyz(a), xyz(b))
+        t.LookupParameter("Diameter").Set(dn / 304.8)
+        self.feitos.append((t, (xyz(b) - xyz(a)).Normalize()))
+        return t
+
+    def conferir(self):
+        """Curvas que não cabem viram o tubo ao contrário: não aceitar."""
+        for t, v in self.feitos:
+            c = t.Location.Curve
+            d = c.GetEndPoint(1) - c.GetEndPoint(0)
+            if d.GetLength() * PE < 0.005 or d.DotProduct(v) <= 0:
+                raise Exception(
+                    "não há espaço para as curvas num troço curto de "
+                    "DN{:.0f}".format(t.Diameter * 304.8))
+
+    def cadeia(self, pontos, dn, dns=None):
+        """
+        Tubos seguidos pelos pontos, com uma curva em cada mudança de
+        direção. dns: DN de cada troço, se não for igual em todos; onde
+        mudar em linha reta, leva uma redução.
+        """
+        limpos, tam = [pontos[0]], []
+        for n, p in enumerate(pontos[1:]):
+            if xyz(p).DistanceTo(xyz(limpos[-1])) * PE > 0.02:
+                limpos.append(p)
+                tam.append(dns[n] if dns else dn)
+
+        def alinhado(n):
+            u = (xyz(limpos[n]) - xyz(limpos[n - 1])).Normalize()
+            v = (xyz(limpos[n + 1]) - xyz(limpos[n])).Normalize()
+            return u.DotProduct(v) > 0.9995
+
+        # Pontos alinhados com o mesmo DN não precisam de nada
+        n = 1
+        while n < len(limpos) - 1:
+            if alinhado(n) and tam[n - 1] == tam[n]:
+                limpos.pop(n)
+                tam.pop(n)
+            else:
+                n += 1
+        tubos = [self.tubo(limpos[n], limpos[n + 1], tam[n])
+                 for n in range(len(limpos) - 1)]
+        self.doc.Regenerate()
+        for n in range(len(tubos) - 1):
+            p = xyz(limpos[n + 1])
+            a, b = boca(tubos[n], p), boca(tubos[n + 1], p)
+            if alinhado(n + 1):
+                self.doc.Create.NewTransitionFitting(a, b)
+            else:
+                self.doc.Create.NewElbowFitting(a, b)
+        self.doc.Regenerate()
+        return tubos
+
+    def tampar(self, tubo):
+        """Tampa na ponta livre do tubo (o terminal na cobertura)."""
+        PlumbingUtils.PlaceCapOnOpenEnds(
+            self.doc, tubo.Id, ElementId.InvalidElementId)
+        self.doc.Regenerate()
+
+    def ligar_aparelho(self, conector, tubo):
+        b = boca(tubo, conector.Origin)
+        if b.Origin.DistanceTo(conector.Origin) * PE > 0.01:
+            raise Exception("o tubo não chegou ao conector do aparelho")
+        b.ConnectTo(conector)
+
+    def entroncar(self, principais, ponto, ramal):
+        """
+        Liga a ponta do ramal a uma linha de tubos, no ponto. Devolve a
+        linha com os dois pedaços do tubo cortado.
+        """
+        p = xyz(ponto)
+        alvo = min(principais,
+                   key=lambda t: t.Location.Curve.Distance(p))
+        curva = alvo.Location.Curve
+        corte = curva.Project(p).XYZPoint
+        if corte.DistanceTo(p) * PE > 0.03:
+            raise Exception("o ramal não encontra a linha principal")
+        if min(corte.DistanceTo(curva.GetEndPoint(0)),
+               corte.DistanceTo(curva.GetEndPoint(1))) * PE < 0.05:
+            raise Exception("entronca em cima de uma curva")
+        novo = self.doc.GetElement(
+            PlumbingUtils.BreakCurve(self.doc, alvo.Id, corte))
+        self.feitos.append((novo, (curva.GetEndPoint(1)
+                                   - curva.GetEndPoint(0)).Normalize()))
+        self.doc.Regenerate()
+        self._te(boca(alvo, corte), boca(novo, corte), ramal, corte)
+        self.doc.Regenerate()
+        return principais + [novo]
+
+    def _te(self, a, b, ramal, p):
+        """
+        O Revit só monta o tê a 90° pela API: monta-se com um tubo
+        provisório, acerta-se o ângulo no conector e liga-se o ramal.
+        """
+        c = boca(ramal, p)
+        longe = max([k.Origin for k in esg.conectores(ramal)],
+                    key=lambda o: o.DistanceTo(p))
+        u = (longe - p).Normalize()
+        w = (a.Origin - b.Origin)
+        if w.GetLength() < 1e-6:
+            w = a.CoordinateSystem.BasisZ
+        w = w.Normalize()
+        cos = u.DotProduct(w)
+        perp = (u - w.Multiply(cos)).Normalize()
+        angulo = math.acos(max(-1.0, min(1.0, cos)))
+
+        provisorio = Pipe.Create(
+            self.doc, self.sistema.Id, self.tipo.Id, ramal.ReferenceLevel.Id,
+            p, p + perp.Multiply(1.0 / PE))
+        # Com o DN do ramal, o Revit põe logo a redução no tê
+        provisorio.LookupParameter("Diameter").Set(ramal.Diameter)
+        self.doc.Regenerate()
+        te = self.doc.Create.NewTeeFitting(a, b, boca(provisorio, p))
+        self.doc.Delete(provisorio.Id)
+        self.doc.Regenerate()
+
+        # Se houver redução, soltá-la enquanto o tê muda de ângulo
+        reducao = None
+        for k in esg.conectores(te):
+            if abs(k.CoordinateSystem.BasisZ.DotProduct(perp)) < 0.99:
+                continue
+            for o in list(k.AllRefs):
+                if o.Owner.Id != te.Id and isinstance(
+                        o.Owner, FamilyInstance):
+                    reducao = o.Owner
+                    k.DisconnectFrom(o)
+
+        def derivacao():
+            return max(esg.conectores(te), key=lambda k: abs(
+                k.CoordinateSystem.BasisZ.DotProduct(perp)))
+
+        for x in (angulo, math.pi - angulo):
+            if abs(derivacao().CoordinateSystem.BasisZ.DotProduct(u)
+                   - 1) > 1e-5:
+                derivacao().Angle = x
+                self.doc.Regenerate()
+        d = derivacao()
+        if d.CoordinateSystem.BasisZ.DotProduct(u) < 0.9999:
+            raise Exception("o tê não aceita {:.0f}°".format(
+                math.degrees(angulo)))
+
+        if reducao is not None:
+            topo = max(esg.conectores(reducao), key=lambda k: k.Radius)
+            eixo = perp.CrossProduct(u)
+            if eixo.GetLength() > 1e-6:
+                ElementTransformUtils.RotateElement(
+                    self.doc, reducao.Id, Line.CreateUnbound(
+                        topo.Origin, eixo.Normalize()), perp.AngleTo(u))
+                self.doc.Regenerate()
+            topo = max(esg.conectores(reducao), key=lambda k: k.Radius)
+            ElementTransformUtils.MoveElement(
+                self.doc, reducao.Id, d.Origin - topo.Origin)
+            self.doc.Regenerate()
+            max(esg.conectores(reducao),
+                key=lambda k: k.Radius).ConnectTo(d)
+            d = boca(reducao, longe)
+            if d.CoordinateSystem.BasisZ.DotProduct(u) < 0.9999:
+                raise Exception("a redução não ficou alinhada com o ramal")
+
+        # Encurtar o ramal até à boca livre: a do tê ou a da redução
+        if d.Origin.DistanceTo(p) >= longe.DistanceTo(p) - 0.01 / PE:
+            raise Exception("troço curto de mais para entroncar")
+        c.Origin = d.Origin
+        self.doc.Regenerate()
+        boca(ramal, d.Origin).ConnectTo(d)
+
+
+def pe_de_tubo(topo, centro, face, z, inclinacao, raio):
+    """
+    Pontos de uma descida que passa a horizontal com duas curvas de 45° e
+    segue até 5 cm para dentro da caixa.
+    topo: (x, y, z); centro: (x, y) da caixa; face: do centro à face
+    z: cota do eixo à entrada da caixa; raio: avanço da diagonal
+    """
+    dx, dy = centro[0] - topo[0], centro[1] - topo[1]
+    n = math.sqrt(dx * dx + dy * dy)
+    ux, uy = dx / n, dy / n
+    fim = n - face + 0.05
+    if fim < raio + 0.10:
+        raio = max(fim - 0.10, 0.05)
+
+    def cota(s):
+        return z + inclinacao * (fim - s)
+
+    return [topo, (topo[0], topo[1], cota(raio) + raio),
+            (topo[0] + ux * raio, topo[1] + uy * raio, cota(raio)),
+            (topo[0] + ux * fim, topo[1] + uy * fim, z)]

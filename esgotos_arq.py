@@ -6,6 +6,7 @@ não está demolido. Não altera nada. Coordenadas do modelo, em metros.
 
 from Autodesk.Revit.DB import *
 
+import esgotos as esg
 import rpae_esgotos as regras
 import rpae_proposta as proposta
 
@@ -65,6 +66,7 @@ class Arquitetura(object):
     def _ler_paredes(self, fontes):
         self.exteriores = []        # (a, b, espessura, zmin, zmax)
         self.vaos = []              # (ponto, largura)
+        duvida = []
         larguras = [BuiltInParameter.FAMILY_WIDTH_PARAM,
                     BuiltInParameter.DOOR_WIDTH,
                     BuiltInParameter.WINDOW_WIDTH]
@@ -95,8 +97,16 @@ class Arquitetura(object):
                             if p is not None:
                                 larg = max(larg, p.AsDouble() * PE)
                     q = t.OfPoint(e.Location.Point)
+                    q = (q.X * PE, q.Y * PE)
                     if larg > 0:
-                        self.vaos.append(((q.X * PE, q.Y * PE), larg))
+                        self.vaos.append((q, larg))
+                    else:
+                        duvida.append(q)
+        # Sem largura legível: se não houver outro vão no sítio (é comum a
+        # janela e o estore serem duas famílias), conta com 1,50 m
+        for q in duvida:
+            if not [v for v, l in self.vaos if regras.distancia(v, q) < 0.5]:
+                self.vaos.append((q, 1.5))
 
     def paredes_da_casa(self, salas, cota):
         """
@@ -163,3 +173,14 @@ class Arquitetura(object):
         """Face de cima da laje ou cobertura mais alta no ponto."""
         z = self.cotas(ponto)
         return max(z) if z else None
+
+
+def ler_nomes(doc, aparelhos):
+    """Preenche esg.NOMES_SALAS, para saber quais estão em balneários."""
+    salas = Arquitetura(doc).salas
+    for a in aparelhos:
+        p = a.Location.Point
+        s = proposta.compartimento(
+            (p.X * PE, p.Y * PE),
+            [x for x in salas if abs(x["cota"] - p.Z * PE) <= 0.6])
+        esg.NOMES_SALAS[a.Id.ToString()] = s["nome"] if s else ""

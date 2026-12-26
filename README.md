@@ -217,7 +217,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 ## Esgotos (menu `Esgotos`)
 
-> Primeira versão. A proposta do botão 1 já correu no Revit, só em leitura. A criação de elementos e os botões 2 e 3 estão por testar: usar uma cópia do modelo.
+> Primeira versão. Os botões 1 e 2 já correram no Revit 2027, numa cópia de um modelo (moradia de dois pisos, 19 aparelhos). O botão 3 está por testar. Usar sempre uma cópia.
 
 | Botão | O que faz | Altera |
 |---|---|---|
@@ -225,7 +225,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 | **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
 
-**Ordem: 1 → modelar os ramais → 2 → 3 → 2**
+**Ordem: 1 → acabar o que ficar em linhas → 2 → 3 → 2**
 
 **Preparar o modelo**
 
@@ -233,6 +233,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Em cada caixa, só o tubo de **saída** fica ligado ao conector. Os de entrada tocam na caixa, sem estarem ligados.
 - O script 1 assume que o ponto de inserção da caixa está na tampa.
 - Colocar a última caixa, com a altura certa e o conector virado para a rua, e ligar nela o parâmetro Sim/Não `Caixa de Ramal`.
+- Se a caixa da rede pública também estiver modelada, ligar nela só `Caixa Publica`: recebe o tubo da caixa de ramal e não é numerada nem mexida.
 - As caixas e os tubos de queda já colocados ficam onde estão: o script 1 propõe só o que falta.
 - A arquitetura vem do link carregado: *Rooms* da última fase, paredes com *Function* = Exterior, vãos, lajes e toposolid. O que está demolido não conta.
 - O caudal de cada aparelho vem do nome da família ou do type (sanita, lavatório, chuveiro, máquina...). O DN mínimo vem do conector.
@@ -248,7 +249,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 **Cálculo** (páginas de: Vítor Pedroso, *Manual dos Sistemas Prediais de Distribuição e Drenagem de Águas*)
 
 - Caudal de cálculo (p. 272): até 2 aparelhos, igual ao acumulado. Com mais, a curva do regulamento.
-- Uso simultâneo (p. 272): em balneários, internatos e quartéis, os aparelhos contam por inteiro. Ligar o parâmetro Sim/Não `Uso Simultaneo` no aparelho ou no *Room* (o do aparelho vale mais). Sem ele, conta como habitação, e o script avisa se o *Room* tiver "Balneário" no nome.
+- Uso simultâneo (p. 272): em balneários, internatos e quartéis, os aparelhos contam por inteiro. Os aparelhos num *Room* com "Balneário" no nome contam assim. O parâmetro Sim/Não `Uso Simultaneo`, no aparelho, vale mais do que o nome.
 - Taxa de ocupação dos tubos de queda, só com ventilação primária (p. 279): 1/5 em DN90, 1/6 em DN110 e DN125, 1/7 acima. Se passar, o script avisa e propõe o DN que chega. O valor é gravado em `Taxa Ocupacao`, se o parâmetro existir (Número, facultativo).
 - Autolimpeza dos coletores (p. 273): aviso abaixo de 2,45 Pa ou de 0,6 m/s.
 - Tubo de queda até à face da caixa (p. 229-231): no máximo 10 x DN. O script 1 avisa.
@@ -269,20 +270,23 @@ Para anular um script, usar Ctrl+Z no Revit.
 |---|---|---|---|---|
 | Caixa | ED.01 | - | - | `Cota de Topo da Caixa`, `Cota de Fundo da Caixa` |
 | Tubo que sai da caixa | - | ED.01 | `Colector` | Tipo PVC, sistema Sanitary |
-| Tubo de queda, toda a prumada | TQ.01 | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
+| Tubo de queda, toda a prumada e o pé até à caixa | TQ.01 | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
+| Ramal não individual, a partir da primeira junção | - | RNI.01 | `RNI` | Tipo PVC, sistema Sanitary |
 
 - As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
 - Um tubo de queda que já tenha uma marca TQ.nn fica com ela.
-- Os ramais não individuais aparecem na lista como RNI.01, RNI.02... mas ainda são só linhas.
+- Um ramal que o Revit não consiga montar fica em linhas, com o motivo na lista.
+- O topo do tubo de queda leva uma tampa: com as duas pontas abertas, o Revit não passa o caudal.
 
 **Como escolhe os sítios**
 
-- Tubos de queda: um por zona de águas, junto a uma parede exterior, perto das sanitas, de preferência num canto e fora de vãos, quartos e salas.
+- Tubos de queda: um por zona de águas, embebido no eixo de uma parede exterior que exista em todos os pisos, a 20 cm ou mais de janelas e portas. De preferência num canto, fora de quartos e salas. Acaba 0,60 m acima da última laje.
+- Ramais dos pisos de cima: no teto do piso de baixo, com junções a 45°. No mesmo tubo de queda, as sanitas entram 34 cm acima das águas de sabão.
 - Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Conta com a altura disponível e desvia-se dos muros.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** criar os ramais e o pé dos tubos de queda, caixas de pavimento, bocas de limpeza e pluviais.
+**Ainda não faz:** caixas de pavimento, bocas de limpeza e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 

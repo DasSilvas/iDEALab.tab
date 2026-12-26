@@ -16,8 +16,11 @@ import rpae_esgotos as regras
 # Tubos de queda
 DIST_ZONA = 2.5          # aparelhos a menos disto são da mesma zona
 ALCANCE_TQ = 6.0         # distância em planta de um aparelho ao tubo de queda
-EIXO_TQ = 0.12           # do eixo do tubo à face interior da parede
-FOLGA_VAO = 0.15         # do eixo do tubo ao limite de um vão
+ESP_MIN_TQ = 0.20        # espessura mínima da parede onde o tubo é embebido
+PERTO_TQ = 0.45          # aparelho mais perto do que isto não deixa montar
+PERTO_SANITAS = 1.20     # com duas ou mais sanitas, para caber o ramal comum
+RAIO_TQ = 0.06           # tubo de 110: tem de caber dentro da parede
+FOLGA_VAO = 0.20         # do eixo do tubo ao limite de uma janela ou porta
 
 # Caixas
 PAREDE = 0.30            # espessura considerada para as paredes exteriores
@@ -119,38 +122,43 @@ def zonas(aparelhos, existentes):
 
 def _candidatos_tq(paredes, vaos, pisos):
     """
-    Pontos junto à face interior das paredes exteriores, dentro de um
-    compartimento em todos os pisos e fora de vãos.
-    paredes: [(a, b, espessura)]; vaos: [(ponto, largura)]
-    pisos: lista de listas de compartimentos, do mais baixo para cima
+    Pontos no eixo das paredes exteriores, para o tubo ficar embebido:
+    tem de haver parede exterior no mesmo sítio em todos os pisos, e
+    nenhuma janela ou porta, em nenhum deles.
+    paredes: por piso, do mais baixo para cima, [(a, b, espessura)]
+    vaos: [(ponto, largura)], de todos os pisos
+    pisos: por piso, a lista de compartimentos
     """
     r = []
-    for a, b, esp in paredes:
+    for a, b, esp in paredes[0]:
         comp = regras.distancia(a, b)
-        if comp < 0.5:
+        if comp < 0.5 or esp < ESP_MIN_TQ:
             continue
         ux, uy = (b[0] - a[0]) / comp, (b[1] - a[1]) / comp
         meus = []
         for v, larg in vaos:
             s = (v[0] - a[0]) * ux + (v[1] - a[1]) * uy
             h = abs(-(v[0] - a[0]) * uy + (v[1] - a[1]) * ux)
-            if h < esp and -larg < s < comp + larg and larg > 0:
+            if h < esp and -larg < s < comp + larg:
                 meus.append((s, larg / 2.0 + FOLGA_VAO))
-        for lado in (1.0, -1.0):
-            h = lado * (esp / 2.0 + EIXO_TQ)
-            for n in range(int(comp / 0.1) + 1):
-                s = n * 0.1
-                if [1 for c, m in meus if abs(s - c) < m]:
-                    continue
-                p = (a[0] + ux * s - uy * h, a[1] + uy * s + ux * h)
-                salas = []
-                for piso in pisos:
-                    aqui = [x for x in piso if dentro(p, x["pol"])]
-                    if not aqui:
-                        break
-                    salas.append(aqui[0])
-                if len(salas) == len(pisos):
-                    r.append((p, (ux, uy), salas))
+        for n in range(1, int(comp / 0.1)):
+            s = n * 0.1
+            if [1 for c, m in meus if abs(s - c) < m]:
+                continue
+            p = (a[0] + ux * s, a[1] + uy * s)
+            if [1 for outras in paredes[1:] if not [
+                    1 for c, d, e in outras if e >= ESP_MIN_TQ
+                    and regras._dist_ponto_seg(p, c, d) <= e / 2 - RAIO_TQ]]:
+                continue
+            salas = []
+            for piso in pisos:
+                perto = sorted([(dist_poligono(p, x["pol"]), k)
+                                for k, x in enumerate(piso)])
+                if not perto or perto[0][0] > esp / 2 + 0.2:
+                    break
+                salas.append(piso[perto[0][1]])
+            if len(salas) == len(pisos):
+                r.append((p, (ux, uy), salas))
     return r
 
 
@@ -162,7 +170,7 @@ def _canto(p, eixo, pol):
         if n < 0.3:
             continue
         cos = abs((b[0] - a[0]) * eixo[0] + (b[1] - a[1]) * eixo[1]) / n
-        if cos < 0.3 and regras._dist_ponto_seg(p, a, b) <= 0.25:
+        if cos < 0.3 and regras._dist_ponto_seg(p, a, b) <= 0.40:
             return True
     return False
 
@@ -185,6 +193,13 @@ def propor_quedas(aparelhos, existentes, paredes, vaos, pisos, baixo):
                 custo += w * d + (20.0 if d > ALCANCE_TQ else 0.0)
                 peso += w
             custo /= peso
+            varias = len([i for i in zona if aparelhos[i]["sanita"]]) > 1
+            for i in zona:
+                perto = PERTO_TQ
+                if varias and aparelhos[i]["sanita"]:
+                    perto = PERTO_SANITAS
+                custo += 10.0 * max(0.0, perto - regras.distancia(
+                    p, aparelhos[i]["ponto"]))
             if melhor is not None and custo >= melhor[0]:
                 continue
             canto = _canto(p, eixo, salas[0]["pol"])

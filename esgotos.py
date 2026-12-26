@@ -30,6 +30,12 @@ PARAM_SIMULTANEO = "Uso Simultaneo"
 # Parâmetro Sim/Não que identifica a última caixa
 PARAM_FINAL = "Caixa de Ramal"
 
+# Parâmetro Sim/Não da caixa da rede pública, na rua: recebe a caixa de ramal
+PARAM_PUBLICA = "Caixa Publica"
+
+# Nomes dos compartimentos do link, {id do aparelho: nome}: ver ler_nomes
+NOMES_SALAS = {}
+
 PE = 0.3048
 
 
@@ -117,6 +123,10 @@ def caixas_finais(caixas):
     return [c for c in caixas if marcado(c, PARAM_FINAL)]
 
 
+def caixas_publicas(caixas):
+    return [c for c in caixas if marcado(c, PARAM_PUBLICA)]
+
+
 def nome_completo(aparelho):
     return "{} {}".format(nome_familia(aparelho), aparelho.Name)
 
@@ -143,34 +153,33 @@ def sala(aparelho):
 
 def uso_simultaneo(aparelho):
     """
-    True ou False, conforme o parâmetro; None se ninguém o preencheu.
-    O valor do aparelho vale mais do que o do compartimento.
+    True ou False, conforme o parâmetro. O valor do aparelho vale mais do
+    que o do compartimento. Sem parâmetro, um balneário é de uso
+    simultâneo; None nos outros casos.
     """
     for e in [aparelho, elemento_sala(aparelho)]:
         p = e.LookupParameter(PARAM_SIMULTANEO) if e is not None else None
         if p is not None and p.HasValue:
             return p.AsInteger() == 1
+    if "balne" in nome_sala(aparelho).lower():
+        return True
     return None
 
 
-def balnearios_por_decidir(aparelhos, nomes_link=None):
-    """
-    Nomes de compartimentos que parecem balneários e não têm escolha.
-    nomes_link: {id do aparelho: nome do compartimento no link}
-    """
-    nomes = set()
-    for a in aparelhos:
-        nome = (nomes_link or {}).get(a.Id) or ""
-        if "balne" in nome.lower() and uso_simultaneo(a) is None:
-            nomes.add(nome)
-        r = elemento_sala(a)
-        if r is None or uso_simultaneo(a) is not None:
-            continue
-        p = r.get_Parameter(BuiltInParameter.ROOM_NAME)
-        nome = (p.AsString() or "") if p is not None else ""
-        if "balne" in nome.lower():
-            nomes.add(nome)
-    return sorted(nomes)
+def nome_sala(aparelho):
+    nome = NOMES_SALAS.get(aparelho.Id.ToString())
+    if nome:
+        return nome
+    r = elemento_sala(aparelho)
+    p = r.get_Parameter(BuiltInParameter.ROOM_NAME) if r is not None else None
+    return (p.AsString() or "") if p is not None else ""
+
+
+def balnearios(aparelhos):
+    """Balneários contados com uso simultâneo por causa do nome."""
+    return sorted(set([nome_sala(a) for a in aparelhos
+                       if "balne" in nome_sala(a).lower()
+                       and uso_simultaneo(a)]))
 
 
 def vertical(tubo):
@@ -310,8 +319,23 @@ def ligacoes_caixa(doc, caixa):
              .OfCategory(BuiltInCategory.OST_PipeCurves)
              .WhereElementIsNotElementType()
              .WherePasses(filtro).ToElements())
+    # Só conta o tubo que acaba na caixa (ponta livre lá dentro); os outros
+    # pedaços do mesmo ramal também podem tocar-lhe e contariam a dobrar
+    margem = 0.02 / PE
+
+    def acaba_aqui(t):
+        for c in conectores(t):
+            o = c.Origin
+            if (not c.IsConnected
+                    and bb.Min.X - margem <= o.X <= bb.Max.X + margem
+                    and bb.Min.Y - margem <= o.Y <= bb.Max.Y + margem
+                    and bb.Min.Z - margem <= o.Z <= bb.Max.Z + margem):
+                return True
+        return False
+
     entradas = [t for t in tocam if isinstance(t, Pipe)
-                and t.Id not in ids and sistema(t) != SISTEMA_PLUVIAL]
+                and t.Id not in ids and sistema(t) != SISTEMA_PLUVIAL
+                and acaba_aqui(t)]
     return saidas, entradas
 
 
