@@ -217,24 +217,25 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 ## Esgotos (menu `Esgotos`)
 
-> Primeira versão, testada só com uma rede simulada, fora do Revit. Experimentar numa cópia do modelo.
+> Primeira versão. A proposta do botão 1 já correu no Revit, só em leitura. A criação de elementos e os botões 2 e 3 estão por testar: usar uma cópia do modelo.
 
 | Botão | O que faz | Altera |
 |---|---|---|
-| **1-Traçado Esgotos** | Liga as caixas já colocadas à última, calcula as cotas, traça os ramais por compartimento e desenha os eixos | Só linhas de modelo |
+| **1-Traçado Esgotos** | A partir dos aparelhos e da caixa de ramal, propõe tubos de queda, caixas e coletores. Depois de confirmar, só marca com linhas ou cria-os | Linhas; caixas e tubos, se confirmado |
 | **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
 
-**Ordem: 1 → modelar os tubos → 2 → 3 → 2**
+**Ordem: 1 → modelar os ramais → 2 → 3 → 2**
 
 **Preparar o modelo**
 
 - Tubos com o tipo de sistema `Sanitary` e marcados como `Tubo de Queda`, `RNI` ou `Colector`. Os tubos de queda e RNI precisam de `Troço`.
 - Em cada caixa, só o tubo de **saída** fica ligado ao conector. Os de entrada tocam na caixa, sem estarem ligados.
 - O script 1 assume que o ponto de inserção da caixa está na tampa.
-- As caixas e os tubos de queda são colocados pelo projetista antes do script 1.
-- Os compartimentos vêm do *Room* ou do *Space* de cada aparelho. Sem eles, os aparelhos são agrupados pela distância (2 m) e o script avisa.
-- O caudal e o DN de cada aparelho vêm do nome da família ou do type (sanita, lavatório, chuveiro, máquina...).
+- Colocar a última caixa, com a altura certa e o conector virado para a rua, e ligar nela o parâmetro Sim/Não `Caixa de Ramal`.
+- As caixas e os tubos de queda já colocados ficam onde estão: o script 1 propõe só o que falta.
+- A arquitetura vem do link carregado: *Rooms* da última fase, paredes com *Function* = Exterior, vãos, lajes e toposolid. O que está demolido não conta.
+- O caudal de cada aparelho vem do nome da família ou do type (sanita, lavatório, chuveiro, máquina...). O DN mínimo vem do conector.
 
 **Regras**
 
@@ -262,20 +263,28 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Tudo o que chega a uma caixa (ramais, tubos de queda e coletores) entra pela metade de trás: nunca a menos de 90° da saída. Na última caixa, só é verificado se o tubo de saída já estiver modelado.
 - No tubo de queda, sanitas e águas de sabão entram a alturas diferentes ou com forquilha até 45° (art. 218.º).
 
-**Numeração das caixas**
+**Marcas e parâmetros que o script 1 preenche**
 
-- De montante para jusante: C1 é a primeira e a última caixa tem o maior número. Nenhuma caixa descarrega numa com número menor.
-- Com vários ramos, começa pelo que tem a caixa mais a norte (Y do modelo) e numera-o até ao fim antes de passar ao seguinte.
+| Elemento | `Mark` | `Troço` | Sim/Não | Outros |
+|---|---|---|---|---|
+| Caixa | ED.01 | - | - | `Cota de Topo da Caixa`, `Cota de Fundo da Caixa` |
+| Tubo que sai da caixa | - | ED.01 | `Colector` | Tipo PVC, sistema Sanitary |
+| Tubo de queda, toda a prumada | TQ.01 | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
 
-**Critérios para colocar caixas e tubos de queda** (ainda à mão)
+- As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
+- Um tubo de queda que já tenha uma marca TQ.nn fica com ela.
+- Os ramais não individuais aparecem na lista como RNI.01, RNI.02... mas ainda são só linhas.
 
-- Tubos de queda: um por zona de águas, junto à parede exterior e o mais perto possível das sanitas; a descer por um canto do piso de baixo, fora de vãos, bancadas e circulação.
-- Caixas: no exterior, em frente a cada zona de águas ou tubo de queda, e em cada mudança de direção. Colocá-las um pouco a jusante dos aparelhos que servem, para os ramais entrarem pela metade de trás.
-- Coletores: à volta do edifício, afastados de paredes, pilares e alpendres, com 15 m no máximo entre caixas.
+**Como escolhe os sítios**
 
-**Ainda não faz:** criar os tubos, criar os types das caixas por altura, propor a posição das caixas e dos tubos de queda, desviar de paredes, vigas e sapatas, e pluviais.
+- Tubos de queda: um por zona de águas, junto a uma parede exterior, perto das sanitas, de preferência num canto e fora de vãos, quartos e salas.
+- Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Conta com a altura disponível e desvia-se dos muros.
+- Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
+- Não vê sapatas, vigas, nem redes existentes.
 
-Os critérios estão no início do `rpae_esgotos.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
+**Ainda não faz:** criar os ramais e o pé dos tubos de queda, caixas de pavimento, bocas de limpeza e pluviais.
+
+Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
 ## Para quem mexe no código
 

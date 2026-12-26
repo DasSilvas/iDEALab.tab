@@ -20,8 +20,10 @@ if raiz_tab not in sys.path:
 from Autodesk.Revit.DB import *
 
 import esgotos as esg
+import esgotos_arq as arq
 import rpae
 import rpae_esgotos as regras
+import rpae_proposta as proposta
 
 doc = __revit__.ActiveUIDocument.Document
 avisos = []
@@ -196,7 +198,17 @@ def principal():
         print("ERRO, o modelo não foi alterado.")
         raise
 
-    for nome in esg.balnearios_por_decidir(esg.obter_aparelhos(doc)):
+    aparelhos = esg.obter_aparelhos(doc)
+    salas = arq.Arquitetura(doc).salas
+    nomes = {}
+    for a in aparelhos:
+        p = a.Location.Point
+        s = proposta.compartimento(
+            (p.X * esg.PE, p.Y * esg.PE),
+            [x for x in salas if abs(x["cota"] - p.Z * esg.PE) <= 0.6])
+        nomes[a.Id] = s["nome"] if s else ""
+
+    for nome in esg.balnearios_por_decidir(aparelhos, nomes):
         avisos.append("{}: calculado como habitação. Se os aparelhos forem "
                       "usados ao mesmo tempo, ligar o parâmetro {}".format(
                           nome, esg.PARAM_SIMULTANEO))

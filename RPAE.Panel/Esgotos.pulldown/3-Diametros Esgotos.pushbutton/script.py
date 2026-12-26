@@ -8,7 +8,7 @@ __author__ = "Joao Ferreira, OE nº 86233"
 # Usa o Dcal do script 2. Depois deste, correr outra vez o 2.
 #
 # Mínimos: tubos de queda 110 e coletores 125 (rpae.d_pvc),
-# ramais individuais pelo anexo XIV, verificados a meia secção.
+# ramais individuais pelo DN do conector do aparelho, verificados a meia secção.
 # ============================================================
 
 import os
@@ -76,7 +76,8 @@ def propor(tubos, caixas, avisos):
     # Só aumenta, nunca reduz.
     for a in esg.obter_aparelhos(doc):
         nome = esg.nome_completo(a)
-        minimo = regras.dn_min_ramal(nome)
+        # O DN do conector é o mínimo do aparelho; o anexo XIV é a reserva
+        minimo = esg.dn_conector(a) or regras.dn_min_ramal(nome)
         if minimo is None:
             avisos.append("aparelho não reconhecido, sem mínimo aplicado: "
                           "{} (id {})".format(nome, a.Id))

@@ -1,0 +1,554 @@
+# -*- coding: utf-8 -*-
+""" Proposta de tubos de queda e caixas de visita a partir dos aparelhos e
+da caixa de ramal. Sem dependência do Revit. Unidades: metros.
+
+O que o projetista já colocou não se mexe: propõe-se só o que falta.
+"""
+
+import math
+
+import rpae_esgotos as regras
+
+# ============================================================
+# CRITÉRIOS (alterar aqui)
+# ============================================================
+
+# Tubos de queda
+DIST_ZONA = 2.5          # aparelhos a menos disto são da mesma zona
+ALCANCE_TQ = 6.0         # distância em planta de um aparelho ao tubo de queda
+EIXO_TQ = 0.12           # do eixo do tubo à face interior da parede
+FOLGA_VAO = 0.15         # do eixo do tubo ao limite de um vão
+
+# Caixas
+PAREDE = 0.30            # espessura considerada para as paredes exteriores
+FOLGA_CAIXA = 0.15       # da face da caixa à parede
+CAIXA_PEQUENA = 0.25     # meia largura da menor caixa: a face mais afastada
+MEIA_NOVA = 0.40         # meia largura das caixas novas até 1 m de altura
+MEIA_FUNDA = 0.60        # e das mais altas, que são redondas
+FAIXA = 1.25             # largura da faixa à volta da casa onde se propõe
+CUSTO_FUNDO = 0.3        # por metro do percurso mais longo: mais escavação
+CUSTO_CAIXA = 4.0        # uma caixa a mais vale tanto como 4 m de tubo
+ALCANCE_RAMAL = 8.0      # ramal enterrado, do aparelho à caixa
+ENTRE_CAIXAS = 2.5       # distância mínima entre caixas
+ALTURA_MIN = 0.40        # altura mínima de caixa
+SOB_LAJE = 0.15          # do extradorso do tubo enterrado à face da laje
+
+# Compartimentos onde se evita descer um tubo de queda
+EVITAR = ["quarto", "sala", "estar"]
+
+
+# ============================================================
+# GEOMETRIA
+# ============================================================
+
+def dentro(p, pol):
+    """Ponto dentro do polígono."""
+    r = False
+    j = len(pol) - 1
+    for i in range(len(pol)):
+        a, b = pol[i], pol[j]
+        if (a[1] > p[1]) != (b[1] > p[1]) and p[0] < (
+                (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]):
+            r = not r
+        j = i
+    return r
+
+
+def dist_poligono(p, pol):
+    """Distância ao polígono; 0 se estiver dentro."""
+    if dentro(p, pol):
+        return 0.0
+    return min([regras._dist_ponto_seg(p, pol[i - 1], pol[i])
+                for i in range(len(pol))])
+
+
+def compartimento(p, salas):
+    """
+    (nome, polígono) do compartimento do ponto, ou do mais próximo até
+    0,50 m: os aparelhos ficam muitas vezes dentro da parede.
+    """
+    melhor = None
+    for s in salas:
+        d = dist_poligono(p, s["pol"])
+        if d <= 0.5 and (melhor is None or d < melhor[0]):
+            melhor = (d, s)
+    return melhor[1] if melhor else None
+
+
+def _agrupar_perto(ids, pontos, dist):
+    grupos = []
+    soltos = sorted(ids)
+    while soltos:
+        grupo = [soltos.pop(0)]
+        for g in grupo:             # a lista cresce durante o ciclo
+            for o in [o for o in soltos
+                      if regras.distancia(pontos[o], pontos[g]) <= dist]:
+                soltos.remove(o)
+                grupo.append(o)
+        grupos.append(grupo)
+    return grupos
+
+
+# ============================================================
+# TUBOS DE QUEDA
+# ============================================================
+
+def zonas(aparelhos, existentes):
+    """
+    Zonas de águas dos pisos de cima que ainda não têm tubo de queda.
+    aparelhos: {id: dict(ponto, sanita)}; existentes: [(x, y)]
+    """
+    pontos = dict([(i, aparelhos[i]["ponto"]) for i in aparelhos])
+    falta = [i for i in pontos if not [
+        e for e in existentes
+        if regras.distancia(e, pontos[i]) <= ALCANCE_TQ]]
+    grupos = _agrupar_perto(falta, pontos, DIST_ZONA)
+    com = [g for g in grupos if [i for i in g if aparelhos[i]["sanita"]]]
+    sem = [g for g in grupos if g not in com]
+    # Sem sanitas, junta-se a uma zona próxima em vez de ter tubo próprio
+    for g in sem:
+        perto = sorted([(min([regras.distancia(pontos[a], pontos[b])
+                              for a in g for b in c]), com.index(c))
+                        for c in com])
+        if perto and perto[0][0] <= ALCANCE_TQ / 2:
+            com[perto[0][1]] += g
+        else:
+            com.append(g)
+    return com
+
+
+def _candidatos_tq(paredes, vaos, pisos):
+    """
+    Pontos junto à face interior das paredes exteriores, dentro de um
+    compartimento em todos os pisos e fora de vãos.
+    paredes: [(a, b, espessura)]; vaos: [(ponto, largura)]
+    pisos: lista de listas de compartimentos, do mais baixo para cima
+    """
+    r = []
+    for a, b, esp in paredes:
+        comp = regras.distancia(a, b)
+        if comp < 0.5:
+            continue
+        ux, uy = (b[0] - a[0]) / comp, (b[1] - a[1]) / comp
+        meus = []
+        for v, larg in vaos:
+            s = (v[0] - a[0]) * ux + (v[1] - a[1]) * uy
+            h = abs(-(v[0] - a[0]) * uy + (v[1] - a[1]) * ux)
+            if h < esp and -larg < s < comp + larg and larg > 0:
+                meus.append((s, larg / 2.0 + FOLGA_VAO))
+        for lado in (1.0, -1.0):
+            h = lado * (esp / 2.0 + EIXO_TQ)
+            for n in range(int(comp / 0.1) + 1):
+                s = n * 0.1
+                if [1 for c, m in meus if abs(s - c) < m]:
+                    continue
+                p = (a[0] + ux * s - uy * h, a[1] + uy * s + ux * h)
+                salas = []
+                for piso in pisos:
+                    aqui = [x for x in piso if dentro(p, x["pol"])]
+                    if not aqui:
+                        break
+                    salas.append(aqui[0])
+                if len(salas) == len(pisos):
+                    r.append((p, (ux, uy), salas))
+    return r
+
+
+def _canto(p, eixo, pol):
+    """Está encostado a uma parede perpendicular à exterior?"""
+    for i in range(len(pol)):
+        a, b = pol[i - 1], pol[i]
+        n = regras.distancia(a, b)
+        if n < 0.3:
+            continue
+        cos = abs((b[0] - a[0]) * eixo[0] + (b[1] - a[1]) * eixo[1]) / n
+        if cos < 0.3 and regras._dist_ponto_seg(p, a, b) <= 0.25:
+            return True
+    return False
+
+
+def propor_quedas(aparelhos, existentes, paredes, vaos, pisos, baixo):
+    """
+    Um tubo de queda por zona. baixo: pontos dos aparelhos do piso térreo,
+    para não descer em cima deles.
+    Devolve ([dict(ponto, ids, sala, canto)], [zonas sem solução])
+    """
+    candidatos = _candidatos_tq(paredes, vaos, pisos)
+    r, falhas = [], []
+    for zona in zonas(aparelhos, existentes):
+        melhor = None
+        for p, eixo, salas in candidatos:
+            peso = custo = 0.0
+            for i in zona:
+                w = 2.0 if aparelhos[i]["sanita"] else 1.0
+                d = regras.distancia(p, aparelhos[i]["ponto"])
+                custo += w * d + (20.0 if d > ALCANCE_TQ else 0.0)
+                peso += w
+            custo /= peso
+            if melhor is not None and custo >= melhor[0]:
+                continue
+            canto = _canto(p, eixo, salas[0]["pol"])
+            if not canto:
+                custo += 2.0
+            if [b for b in baixo if regras.distancia(b, p) < 0.45]:
+                custo += 2.0
+            for s in salas:
+                if [e for e in EVITAR if e in s["nome"].lower()]:
+                    custo += 2.0
+            if melhor is None or custo < melhor[0]:
+                melhor = (custo, p, salas[0]["nome"], canto)
+        if melhor is None:
+            falhas.append(zona)
+        else:
+            r.append({"ponto": melhor[1], "ids": zona, "sala": melhor[2],
+                      "canto": melhor[3]})
+    return r, falhas
+
+
+# ============================================================
+# CAIXAS
+# ============================================================
+
+class Terreno(object):
+
+    """Onde se pode pôr caixas e por onde podem passar os coletores."""
+
+    def __init__(self, salas, muros, meia):
+        self.pols = [s["pol"] for s in salas]
+        self.bb = [(min([q[0] for q in p]), min([q[1] for q in p]),
+                    max([q[0] for q in p]), max([q[1] for q in p]))
+                   for p in self.pols]
+        self.muros = muros
+        self.meia = meia
+        self._casa = {}
+        self._passa = {}
+        self.meios = {}
+
+    def casa(self, p):
+        """Distância à casa, contada da face interior das paredes."""
+        k = (round(p[0], 2), round(p[1], 2))
+        if k not in self._casa:
+            d = 99.0
+            for pol, b in zip(self.pols, self.bb):
+                dx = max(b[0] - p[0], 0, p[0] - b[2])
+                dy = max(b[1] - p[1], 0, p[1] - b[3])
+                if dx * dx + dy * dy < d * d:
+                    d = min(d, dist_poligono(p, pol))
+                if d == 0:
+                    break
+            self._casa[k] = d
+        return self._casa[k]
+
+    def livre(self, p):
+        """Cabe aqui uma caixa?"""
+        if self.casa(p) < PAREDE + FOLGA_CAIXA + self.meia:
+            return False
+        for a, b, esp in self.muros:
+            if regras._dist_ponto_seg(p, a, b) < esp / 2 + self.meia + 0.05:
+                return False
+        return True
+
+    def por_baixo(self, a, b):
+        """Metros do troço que passam por baixo da casa."""
+        k = (round(a[0], 2), round(a[1], 2), round(b[0], 2), round(b[1], 2))
+        if k not in self._passa:
+            comp = regras.distancia(a, b)
+            n = max(int(comp / 0.4), 1)
+            mau = 0
+            for i in range(1, n):
+                t = i / float(n)
+                if self.casa((a[0] + (b[0] - a[0]) * t,
+                              a[1] + (b[1] - a[1]) * t)) < PAREDE + 0.1:
+                    mau += 1
+            self._passa[k] = mau * comp / n
+        return self._passa[k]
+
+    def faixa(self, passo):
+        x0 = min([b[0] for b in self.bb]) - PAREDE - FAIXA - 1
+        y0 = min([b[1] for b in self.bb]) - PAREDE - FAIXA - 1
+        x1 = max([b[2] for b in self.bb]) + PAREDE + FAIXA + 1
+        y1 = max([b[3] for b in self.bb]) + PAREDE + FAIXA + 1
+        r = []
+        for i in range(int((x1 - x0) / passo) + 1):
+            for j in range(int((y1 - y0) / passo) + 1):
+                p = (x0 + i * passo, y0 + j * passo)
+                if self.casa(p) <= PAREDE + self.meia + FAIXA \
+                        and self.livre(p):
+                    r.append(p)
+        return r
+
+
+def _intermedias(comp):
+    """Quantas caixas a meio de um troço reto, para respeitar os 15 m."""
+    return max(int(math.ceil(comp / regras.DIST_MAX_CAIXAS - 1e-6)) - 1, 0)
+
+
+def pontos_a_meio(ter, a, b):
+    """
+    Caixas a meio de um troço reto, com 15 m no máximo entre elas. Se uma
+    cair em cima de um muro, desliza até 2 m; se não chegar, põe mais uma.
+    """
+    chave = (round(a[0], 2), round(a[1], 2), round(b[0], 2), round(b[1], 2))
+    if chave in ter.meios:
+        return ter.meios[chave]
+    comp = regras.distancia(a, b)
+    k = _intermedias(comp)
+    r = []
+
+    def ponto(s):
+        return (a[0] + (b[0] - a[0]) * s / comp,
+                a[1] + (b[1] - a[1]) * s / comp)
+
+    for n in ((k, k + 1) if k else ()):
+        r, antes = [], 0.0
+        for i in range(1, n + 1):
+            s = comp * i / (n + 1)
+            for d in sorted([x * 0.1 for x in range(-20, 21)], key=abs):
+                resto = comp - s - d
+                if (s + d - antes <= regras.DIST_MAX_CAIXAS + 1e-6
+                        and resto <= regras.DIST_MAX_CAIXAS * (n + 1 - i)
+                        + 1e-6 and ter.livre(ponto(s + d))):
+                    r.append(ponto(s + d))
+                    antes = s + d
+                    break
+        if len(r) == n:
+            break
+    else:
+        r = [ponto(comp * i / (k + 1)) for i in range(1, k + 1)]
+    ter.meios[chave] = r
+    return r
+
+
+def _custo_coletor(ter, a, b):
+    c = regras.distancia(a, b)
+    return (c + 15.0 * ter.por_baixo(a, b)
+            + 100.0 * max(0.0, ENTRE_CAIXAS - c)
+            + CUSTO_CAIXA * len(pontos_a_meio(ter, a, b)))
+
+
+def ligar(pontos, raiz, saida_raiz, ter):
+    """Árvore de caixas: {id: caixa a jusante}, ordem e custo."""
+    pai, ordem, total = {raiz: None}, [raiz], 0.0
+    saida = {raiz: saida_raiz}
+    while len(ordem) < len(pontos):
+        melhor = None
+        for c in pontos:
+            if c in pai:
+                continue
+            for j in ordem:
+                v = _custo_coletor(ter, pontos[c], pontos[j])
+                if not regras.entra_bem(pontos[j], pontos[c], saida[j]):
+                    v += 200.0
+                if melhor is None or v < melhor[0]:
+                    melhor = (v, c, j)
+        v, c, j = melhor
+        pai[c] = j
+        ordem.append(c)
+        saida[c] = (pontos[j][0] - pontos[c][0], pontos[j][1] - pontos[c][1])
+        total += v
+    return pai, ordem, saida, total
+
+
+def destino(ponto, limite, pontos, saida):
+    """
+    (custo, caixa) para um tubo de queda (com limite até à face da caixa)
+    ou para um ramal enterrado (limite None). Tudo em linha reta.
+    """
+    melhor = None
+    for c in pontos:
+        d = regras.distancia(ponto, pontos[c])
+        v = d
+        if limite is not None:
+            v += 500.0 * max(0.0, d - CAIXA_PEQUENA - limite)
+        elif d > ALCANCE_RAMAL:
+            v += 10.0 * (d - ALCANCE_RAMAL)
+        if not regras.entra_bem(pontos[c], ponto, saida[c]):
+            v += 200.0
+        if melhor is None or v < melhor[0]:
+            melhor = (v, c)
+    return melhor
+
+
+def _avaliar(pontos, raiz, saida_raiz, quedas, ramais, ter, alcance):
+    pai, ordem, saida, total = ligar(pontos, raiz, saida_raiz, ter)
+    total += CUSTO_CAIXA * len(pontos)
+    # Percurso de cada caixa até à raiz: gasta altura
+    longe = {raiz: 0.0}
+    for c in ordem[1:]:
+        longe[c] = longe[pai[c]] + regras.distancia(pontos[c],
+                                                    pontos[pai[c]])
+    total += CUSTO_FUNDO * max(longe.values())
+    if alcance is not None:
+        total += 20.0 * sum([max(0.0, v - alcance) for v in longe.values()])
+    ids = list(pontos)
+    for n, c in enumerate(ids):
+        for j in ids[:n]:
+            if pai[c] != j and pai[j] != c:
+                total += 100.0 * max(0.0, ENTRE_CAIXAS - regras.distancia(
+                    pontos[c], pontos[j]))
+    for p, limite in quedas:
+        total += destino(p, limite, pontos, saida)[0]
+    for p in ramais:
+        total += 1.5 * destino(p, None, pontos, saida)[0]
+    return total
+
+
+def _caminho(ter, malha, a, alvos):
+    """Caixas intermédias de a até ao alvo mais fácil, à volta da casa."""
+    custo = {a: 0.0}
+    antes = {a: None}
+    feitos = set()
+    todos = [a] + malha + alvos
+    while True:
+        abertos = [p for p in custo if p not in feitos]
+        if not abertos:
+            return []
+        p = min(abertos, key=lambda q: custo[q])
+        if p in alvos:
+            r = []
+            p = antes[p]
+            while p is not None and p != a:
+                r.append(p)
+                p = antes[p]
+            return r
+        feitos.add(p)
+        for q in todos:
+            if q in feitos:
+                continue
+            d = regras.distancia(p, q)
+            v = custo[p] + d + CUSTO_CAIXA * (1 + _intermedias(d))
+            if v < custo.get(q, 1e9) and ter.por_baixo(p, q) == 0:
+                custo[q] = v
+                antes[q] = p
+
+
+def propor_caixas(fixas, raiz, saida_raiz, quedas, ramais, ter,
+                  alcance=None):
+    """
+    alcance: percurso máximo até à raiz com a altura disponível
+    fixas: {id: (x, y)} já no modelo, incluindo a raiz (caixa de ramal)
+    quedas: [(ponto, limite até à face)]; ramais: [ponto] do piso térreo
+    Devolve {id: ponto}: as fixas e as novas, com id "N1", "N2"...
+    """
+    malha = ter.faixa(0.5)
+    larga = [p for n, p in enumerate(malha) if n % 3 == 0]
+
+    def custo(novas):
+        pontos = dict(fixas)
+        for n, p in enumerate(novas):
+            pontos["N{}".format(n + 1)] = p
+        return _avaliar(pontos, raiz, saida_raiz, quedas, ramais, ter,
+                        alcance)
+
+    # Partida: uma caixa por tubo de queda e por zona do piso térreo,
+    # ligadas à caixa de ramal à volta da casa
+    alvos = [q[0] for q in quedas]
+    soltos = dict(enumerate(ramais))
+    for g in _agrupar_perto(soltos, soltos, 3.5):
+        alvos.append((sum([soltos[i][0] for i in g]) / len(g),
+                      sum([soltos[i][1] for i in g]) / len(g)))
+    # Duas partidas: ramos a juntarem-se pelo caminho, ou cada um direto à
+    # caixa de ramal. Fica a que der melhor resultado
+    melhor = None
+    for juntar in (True, False):
+        novas = []
+        for a in alvos:
+            if not malha:
+                break
+            p = min(malha, key=lambda q: regras.distancia(q, a))
+            if p in novas or [f for f in fixas.values()
+                              if regras.distancia(f, a)
+                              <= regras.distancia(p, a) + 0.3]:
+                continue
+            caminho = _caminho(ter, larga, p, list(fixas.values()) + (novas if juntar
+                                                        else []))
+            novas += [p] + [q for q in caminho if q not in novas]
+
+        # Melhorar: tirar caixas, mudá-las de sítio e acrescentar
+        atual = custo(novas)
+        vizinhos = 2.1
+        for volta in range(12):
+            antes = atual
+            for n in reversed(range(len(novas))):
+                t = novas[:n] + novas[n + 1:]
+                v = custo(t)
+                if v < atual - 1e-6:
+                    novas, atual = t, v
+            for n in range(len(novas)):
+                aqui = novas[n]
+                for q in malha:
+                    if 0 < regras.distancia(q, aqui) <= vizinhos:
+                        t = novas[:n] + [q] + novas[n + 1:]
+                        v = custo(t)
+                        if v < atual - 1e-6:
+                            novas, atual = t, v
+            for q in larga:
+                v = custo(novas + [q])
+                if v < atual - 1e-6:
+                    novas, atual = novas + [q], v
+            if atual > antes - 1e-6:
+                break
+
+        # Afinar a posição, de 10 em 10 cm
+        for passo in (0.3, 0.1):
+            for volta in range(6):
+                antes = atual
+                for n in range(len(novas)):
+                    for dx in (-passo, 0, passo):
+                        for dy in (-passo, 0, passo):
+                            q = (novas[n][0] + dx, novas[n][1] + dy)
+                            if not ter.livre(q):
+                                continue
+                            t = novas[:n] + [q] + novas[n + 1:]
+                            v = custo(t)
+                            if v < atual - 1e-6:
+                                novas, atual = t, v
+                if atual > antes - 1e-6:
+                    break
+        if melhor is None or atual < melhor[0] - 1e-6:
+            melhor = (atual, novas)
+    novas = melhor[1]
+
+    r = dict(fixas)
+    for n, p in enumerate(novas):
+        r["N{}".format(n + 1)] = p
+
+    # Troços com mais de 15 m: caixas intermédias, igualmente espaçadas
+    pai = ligar(r, raiz, saida_raiz, ter)[0]
+    for c in list(pai):
+        if pai[c] is None:
+            continue
+        for i, p in enumerate(pontos_a_meio(ter, r[c], r[pai[c]])):
+            r["{}/{}".format(c, i + 1)] = p
+    return r
+
+
+# ============================================================
+# MARCAS
+# ============================================================
+
+def marca(prefixo, n):
+    """TQ.01, ED.01, RNI.01"""
+    return "{}.{:02d}".format(prefixo, n)
+
+
+def numerar_quedas(marcas, ordem):
+    """
+    marcas: {id: marca atual ou ""}; ordem: ids pela ordem pretendida.
+    Quem já tem uma marca TQ.nn única fica com ela.
+    """
+    r, usados = {}, set()
+    for i in ordem:
+        m = marcas.get(i) or ""
+        if m.startswith("TQ.") and m[3:].isdigit() and m not in usados:
+            r[i] = m
+            usados.add(m)
+    n = 1
+    for i in ordem:
+        if i in r:
+            continue
+        while marca("TQ", n) in usados:
+            n += 1
+        r[i] = marca("TQ", n)
+        usados.add(r[i])
+    return r

@@ -1,0 +1,165 @@
+# -*- coding: utf-8 -*-
+""" Leitura da arquitetura para os esgotos: do link carregado ou, sem link
+com compartimentos, do próprio modelo. Só a fase mais recente e só o que
+não está demolido. Não altera nada. Coordenadas do modelo, em metros.
+"""
+
+from Autodesk.Revit.DB import *
+
+import rpae_esgotos as regras
+import rpae_proposta as proposta
+
+PE = 0.3048
+
+
+def _lista(d, categoria):
+    return list(FilteredElementCollector(d).OfCategory(categoria)
+                .WhereElementIsNotElementType())
+
+
+def _atual(e):
+    try:
+        return e.DemolishedPhaseId == ElementId.InvalidElementId
+    except:
+        return True
+
+
+class Arquitetura(object):
+
+    def __init__(self, doc):
+        fontes = [(doc, Transform.Identity)]
+        for link in FilteredElementCollector(doc).OfClass(RevitLinkInstance):
+            d = link.GetLinkDocument()
+            if d is not None:
+                fontes.append((d, link.GetTotalTransform()))
+        self.salas = []
+        for d, t in fontes:
+            self._ler_salas(d, t)
+        self._ler_paredes(fontes)
+        self._ler_solidos(fontes)
+
+    def _ler_salas(self, d, t):
+        fases = list(d.Phases)
+        for r in _lista(d, BuiltInCategory.OST_Rooms):
+            if r.Area <= 0:
+                continue
+            f = r.get_Parameter(BuiltInParameter.ROOM_PHASE)
+            if f is not None and fases and f.AsElementId() != fases[-1].Id:
+                continue
+            limites = r.GetBoundarySegments(SpatialElementBoundaryOptions())
+            if not limites:
+                continue
+            pol = []
+            for s in limites[0]:
+                p = t.OfPoint(s.GetCurve().GetEndPoint(0))
+                pol.append((p.X * PE, p.Y * PE))
+            z = t.OfPoint(XYZ(0, 0, r.Level.Elevation)).Z * PE
+            nome = r.get_Parameter(BuiltInParameter.ROOM_NAME).AsString()
+            self.salas.append({"id": str(r.Id), "nome": nome or "",
+                               "cota": round(z, 3), "pol": pol})
+
+    def no_piso(self, cota):
+        """Compartimentos do piso com esta cota (tolerância de 0,60 m)."""
+        return [s for s in self.salas if abs(s["cota"] - cota) <= 0.6]
+
+    def _ler_paredes(self, fontes):
+        self.exteriores = []        # (a, b, espessura, zmin, zmax)
+        self.vaos = []              # (ponto, largura)
+        larguras = [BuiltInParameter.FAMILY_WIDTH_PARAM,
+                    BuiltInParameter.DOOR_WIDTH,
+                    BuiltInParameter.WINDOW_WIDTH]
+        for d, t in fontes:
+            for w in FilteredElementCollector(d).OfClass(Wall):
+                if (not _atual(w) or not isinstance(w.Location, LocationCurve)
+                        or w.WallType.Function != WallFunction.Exterior):
+                    continue
+                bb = w.get_BoundingBox(None)
+                if bb is None:
+                    continue
+                c = w.Location.Curve
+                a, b = [t.OfPoint(c.GetEndPoint(n)) for n in (0, 1)]
+                self.exteriores.append((
+                    (a.X * PE, a.Y * PE), (b.X * PE, b.Y * PE), w.Width * PE,
+                    (bb.Min.Z + t.Origin.Z) * PE,
+                    (bb.Max.Z + t.Origin.Z) * PE))
+            for cat in [BuiltInCategory.OST_Doors,
+                        BuiltInCategory.OST_Windows]:
+                for e in _lista(d, cat):
+                    if not _atual(e) or not isinstance(
+                            e.Location, LocationPoint):
+                        continue
+                    larg = 0.0
+                    for o in (e, e.Symbol):
+                        for bp in larguras:
+                            p = o.get_Parameter(bp)
+                            if p is not None:
+                                larg = max(larg, p.AsDouble() * PE)
+                    q = t.OfPoint(e.Location.Point)
+                    if larg > 0:
+                        self.vaos.append(((q.X * PE, q.Y * PE), larg))
+
+    def paredes_da_casa(self, salas, cota):
+        """
+        (fachadas, muros) à cota do piso: as fachadas encostam a um
+        compartimento, os muros são as outras paredes exteriores.
+        """
+        fachadas, muros = [], []
+        for a, b, esp, z0, z1 in self.exteriores:
+            if z0 > cota + 0.5 or z1 < cota + 0.3:
+                continue
+            m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            perto = [p for p in (m, ((a[0] + m[0]) / 2, (a[1] + m[1]) / 2),
+                                 ((b[0] + m[0]) / 2, (b[1] + m[1]) / 2))
+                     if [s for s in salas if proposta.dist_poligono(
+                         p, s["pol"]) <= esp / 2 + 0.15]]
+            if len(perto) >= 2:
+                fachadas.append((a, b, esp))
+            else:
+                muros.append((a, b, esp))
+        return fachadas, muros
+
+    def _ler_solidos(self, fontes):
+        self.solidos = []           # (sólido, inversa, transformação, terreno)
+        for d, t in fontes:
+            for cat in [BuiltInCategory.OST_Toposolid,
+                        BuiltInCategory.OST_Floors,
+                        BuiltInCategory.OST_Roofs]:
+                for e in _lista(d, cat):
+                    if not _atual(e):
+                        continue
+                    g = e.get_Geometry(Options())
+                    for s in g or []:
+                        if isinstance(s, Solid) and s.Volume > 0:
+                            self.solidos.append((
+                                s, t.Inverse, t,
+                                cat == BuiltInCategory.OST_Toposolid))
+
+    def cotas(self, ponto, so_terreno=False):
+        """Cotas das faces de cima do que há na vertical do ponto."""
+        r = []
+        a = XYZ(ponto[0] / PE, ponto[1] / PE, -3000)
+        b = XYZ(ponto[0] / PE, ponto[1] / PE, 3000)
+        opcoes = SolidCurveIntersectionOptions()
+        for s, inv, t, terreno in self.solidos:
+            if so_terreno and not terreno:
+                continue
+            x = s.IntersectWithCurve(
+                Line.CreateBound(inv.OfPoint(a), inv.OfPoint(b)), opcoes)
+            for n in range(x.SegmentCount):
+                c = x.GetCurveSegment(n)
+                r.append(max([t.OfPoint(c.GetEndPoint(k)).Z
+                              for k in (0, 1)]) * PE)
+        return sorted(r)
+
+    def tampa(self, ponto, cota_piso):
+        """
+        Cota da tampa de uma caixa: o terreno, ou o pavimento exterior que
+        lá esteja por cima. None se não houver nada.
+        """
+        z = [c for c in self.cotas(ponto) if c <= cota_piso + 0.05]
+        return max(z) if z else None
+
+    def topo(self, ponto):
+        """Face de cima da laje ou cobertura mais alta no ponto."""
+        z = self.cotas(ponto)
+        return max(z) if z else None

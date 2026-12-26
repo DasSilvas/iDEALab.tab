@@ -27,6 +27,9 @@ PARAMS_ALTURA = ["Altura Caixa", "Altura"]
 # mesmo tempo (balneários, internatos). Sem ele, conta como habitação.
 PARAM_SIMULTANEO = "Uso Simultaneo"
 
+# Parâmetro Sim/Não que identifica a última caixa
+PARAM_FINAL = "Caixa de Ramal"
+
 PE = 0.3048
 
 
@@ -101,6 +104,19 @@ def conector_esgoto(aparelho):
     return None
 
 
+def dn_conector(aparelho):
+    """DN do conector de esgoto, que é o mínimo do ramal; None sem ele."""
+    try:
+        return int(round(conector_esgoto(aparelho).Radius * 2 * 304.8))
+    except:
+        return None
+
+
+def caixas_finais(caixas):
+    """Caixas com o parâmetro Caixa de Ramal ligado."""
+    return [c for c in caixas if marcado(c, PARAM_FINAL)]
+
+
 def nome_completo(aparelho):
     return "{} {}".format(nome_familia(aparelho), aparelho.Name)
 
@@ -110,6 +126,9 @@ def elemento_sala(aparelho):
     for nome in ["Room", "Space"]:
         try:
             r = getattr(aparelho, nome)
+            if r is not None and not isinstance(r, SpatialElement):
+                # No IronPython vem um indexador, pedido por fase
+                r = r[list(aparelho.Document.Phases)[-1]]
             if r is not None:
                 return r
         except:
@@ -134,10 +153,16 @@ def uso_simultaneo(aparelho):
     return None
 
 
-def balnearios_por_decidir(aparelhos):
-    """Nomes de compartimentos que parecem balneários e não têm escolha."""
+def balnearios_por_decidir(aparelhos, nomes_link=None):
+    """
+    Nomes de compartimentos que parecem balneários e não têm escolha.
+    nomes_link: {id do aparelho: nome do compartimento no link}
+    """
     nomes = set()
     for a in aparelhos:
+        nome = (nomes_link or {}).get(a.Id) or ""
+        if "balne" in nome.lower() and uso_simultaneo(a) is None:
+            nomes.add(nome)
         r = elemento_sala(a)
         if r is None or uso_simultaneo(a) is not None:
             continue
