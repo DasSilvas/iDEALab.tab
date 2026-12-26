@@ -1041,6 +1041,52 @@ def criar(d):
 # EXECUÇÃO
 # ============================================================
 
+def altura_em_falta(d):
+
+    """
+    Texto a explicar que altura precisa a caixa de ramal, ou None se a
+    rede couber com a que tem.
+    """
+
+    final = d["final"]
+    altura = d["cotas"][final]["altura"]
+    falta = max([0.0] + [proposta.ALTURA_MIN - d["cotas"][c]["altura"]
+                         for c in d["cotas"] if c != final])
+
+    if falta < 0.001:
+        return None
+
+    # Também os ramais têm de passar por baixo da laje
+    for a in d["baixo"].values():
+        falta = max(falta, a["z"] + 0.125 + proposta.SOB_LAJE
+                    - (d["piso0"] - LAJE))
+
+    minima, maxima = altura + falta, None
+
+    if d["publica"] is not None:
+        p = d["publica"].Location.Point
+        L = regras.distancia(d["pontos"][final], metros(p))
+        fundo = p.Z * PE - esg.altura_caixa(doc, d["publica"])
+        topo = d["tampas"][final]
+        minima = max(minima, topo - fundo - regras.INCLINACAO_MAX * L)
+        maxima = topo - fundo - regras.INCLINACAO_MIN * L
+
+    passo = regras.PASSO_ALTURA
+    minima = math.ceil(minima / passo - 1e-6) * passo
+    texto = ("A caixa de ramal tem {:.2f} m de altura e a rede não cabe. "
+             "Mudar o type para {:.2f} m".format(altura, minima))
+
+    if maxima is not None:
+        maxima = math.floor(maxima / passo + 1e-6) * passo
+        if maxima < minima:
+            return texto + (". Atenção: assim fica baixa de mais para a "
+                            "caixa pública, rever as cotas.")
+        if maxima > minima:
+            texto += " a {:.2f} m".format(maxima)
+
+    return texto + " e correr outra vez."
+
+
 def principal():
 
     d = propor()
@@ -1055,6 +1101,20 @@ def principal():
     print(resumo)
 
     modo = MODO
+    falta = altura_em_falta(d)
+
+    if falta:
+        print("")
+        print("NÃO DÁ PARA CRIAR: " + falta)
+        if modo == "criar":
+            return
+
+    if modo is None and falta:
+        from pyrevit import forms
+        escolha = forms.alert(
+            "Ainda não dá para criar a rede.", sub_msg=falta,
+            title=__title__, options=["Só marcar com linhas", "Fechar"])
+        modo = "marcas" if escolha == "Só marcar com linhas" else "ver"
 
     if modo is None:
         from pyrevit import forms
@@ -1079,9 +1139,21 @@ def principal():
             print("POR CRIAR, ficou em linhas: {} | {}".format(nome, erro))
         print("Criado, com {} ramais por acabar à mão.".format(
             len(d_falhas)))
+        if MODO is None:
+            from pyrevit import forms
+            forms.alert("Rede criada, com {} ramais por acabar à mão.".format(
+                len(d_falhas)), title=__title__, warn_icon=False)
     else:
         esg.executar(doc, "Marcas Esgotos", lambda: desenhar(linhas))
         print("Marcas desenhadas, com o estilo {}.".format(ESTILO))
 
 
-principal()
+try:
+    principal()
+except Exception as erro:
+    # O erro também numa janela: na lista de resultados passa despercebido
+    if MODO is None:
+        from pyrevit import forms
+        forms.alert("O script parou e o modelo não foi alterado.",
+                    sub_msg=str(erro), title=__title__)
+    raise
