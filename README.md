@@ -310,6 +310,33 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
+## Nuvem de pontos (painel `WIP`, botão `Nuvem de Pontos`)
+
+> Em desenvolvimento. Testado só com um edifício simulado, fora do Revit. Falta correr no Revit com uma nuvem real: usar sempre uma cópia do modelo.
+
+Lê a nuvem RCP/RCS colocada no modelo, mostra o que encontrou e só depois pergunta o que modelar: níveis, paredes, pavimentos, tetos, portas e janelas.
+
+1. Colocar a nuvem no modelo, com a cota 0 certa.
+2. Numa vista 3D, ligar a *Section Box* à volta do edifício e deixar essa vista ativa. É facultativo, mas muito mais rápido em nuvens grandes.
+3. Carregar uma família de portas e uma de janelas, com largura e altura no tipo.
+4. Correr o botão. Sem escolher nada na última janela, fica só a deteção e o modelo não é alterado.
+
+**Como deteta**
+
+- Níveis: planos horizontais com área. Um nível que já exista a menos de 5 cm é aproveitado.
+- Paredes: pares de faces paralelas a 7 a 60 cm, num corte acima de 2,15 m, para fugir a portas e móveis. Também paredes oblíquas. Com uma só face lida, usa a espessura que se indicar.
+- Portas e janelas: aberturas no alçado de cada parede. Uma abertura vista só numa face, sem ombreiras, fica "a confirmar", porque pode ser a sombra de um móvel.
+- Pavimentos: um por piso, pela face exterior das paredes. Tetos: um por compartimento, à altura lida.
+
+**O que cria**
+
+- Tipos com o prefixo `NP_` quando não há um com a mesma espessura ou medidas. Portas e janelas são arredondadas a 5 cm e paredes a 1 cm.
+- Todos os elementos, menos os níveis, levam `Nuvem de Pontos` nos *Comments*. Ao correr outra vez, o botão pergunta se os apaga. Um só Ctrl+Z desfaz tudo.
+
+**Ainda não faz:** paredes curvas, com espessura variável ou inclinadas, tetos inclinados, aberturas de escadas nas lajes, coberturas, pilares e vigas, vãos até ao teto (só os lista) e o sentido de abertura das portas.
+
+Os critérios estão no início do `nuvem_detecao.py`, que não depende do Revit.
+
 ## Para quem mexe no código
 
 | Ficheiro | Conteúdo |
