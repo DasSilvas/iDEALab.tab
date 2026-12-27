@@ -210,6 +210,11 @@ def inclinacao(tubo):
         BuiltInParameter.RBS_PIPE_SLOPE).AsDouble())
 
 
+def e_queda(tubo):
+    """Troço curto a descer a 45°, à entrada de uma forquilha."""
+    return inclinacao(tubo) > 0.3
+
+
 def tipo_tubo(tubo):
     """TQ, COL, RNI ou "" (ramal individual ou por classificar)."""
     if marcado(tubo, "Tubo de Queda"):

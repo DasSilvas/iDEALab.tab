@@ -65,6 +65,8 @@ class Arquitetura(object):
 
     def _ler_paredes(self, fontes):
         self.exteriores = []        # (a, b, espessura, zmin, zmax)
+        self.paredes = []           # todas, com os mesmos dados
+        self.vaos_z = []            # (ponto, largura, zmin, zmax)
         self.vaos = []              # (ponto, largura)
         duvida = []
         larguras = [BuiltInParameter.FAMILY_WIDTH_PARAM,
@@ -72,18 +74,19 @@ class Arquitetura(object):
                     BuiltInParameter.WINDOW_WIDTH]
         for d, t in fontes:
             for w in FilteredElementCollector(d).OfClass(Wall):
-                if (not _atual(w) or not isinstance(w.Location, LocationCurve)
-                        or w.WallType.Function != WallFunction.Exterior):
+                if not _atual(w) or not isinstance(w.Location, LocationCurve):
                     continue
                 bb = w.get_BoundingBox(None)
                 if bb is None:
                     continue
                 c = w.Location.Curve
                 a, b = [t.OfPoint(c.GetEndPoint(n)) for n in (0, 1)]
-                self.exteriores.append((
-                    (a.X * PE, a.Y * PE), (b.X * PE, b.Y * PE), w.Width * PE,
-                    (bb.Min.Z + t.Origin.Z) * PE,
-                    (bb.Max.Z + t.Origin.Z) * PE))
+                w_ = ((a.X * PE, a.Y * PE), (b.X * PE, b.Y * PE), w.Width * PE,
+                      (bb.Min.Z + t.Origin.Z) * PE,
+                      (bb.Max.Z + t.Origin.Z) * PE)
+                self.paredes.append(w_)
+                if w.WallType.Function == WallFunction.Exterior:
+                    self.exteriores.append(w_)
             for cat in [BuiltInCategory.OST_Doors,
                         BuiltInCategory.OST_Windows]:
                 for e in _lista(d, cat):
@@ -98,6 +101,11 @@ class Arquitetura(object):
                                 larg = max(larg, p.AsDouble() * PE)
                     q = t.OfPoint(e.Location.Point)
                     q = (q.X * PE, q.Y * PE)
+                    bb = e.get_BoundingBox(None)
+                    if bb is not None:
+                        self.vaos_z.append((
+                            q, larg or 1.5, (bb.Min.Z + t.Origin.Z) * PE,
+                            (bb.Max.Z + t.Origin.Z) * PE))
                     if larg > 0:
                         self.vaos.append((q, larg))
                     else:
@@ -127,6 +135,11 @@ class Arquitetura(object):
             else:
                 muros.append((a, b, esp))
         return fachadas, muros
+
+    def paredes_a_cota(self, z):
+        """[(a, b, espessura)] das paredes que existem a esta cota."""
+        return [(a, b, esp) for a, b, esp, z0, z1 in self.paredes
+                if z0 <= z <= z1]
 
     def _ler_solidos(self, fontes):
         self.solidos = []           # (sólido, inversa, transformação, terreno)

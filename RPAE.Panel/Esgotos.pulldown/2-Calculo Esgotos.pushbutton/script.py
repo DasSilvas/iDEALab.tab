@@ -75,7 +75,9 @@ def calcular(tubos, montante):
         acumulado = esg.caudal(t)
 
         if acumulado <= 0:
-            avisos.append("tubo {} ({}) sem caudal".format(t.Id, tipo))
+            # Acima da última entrada, o tubo de queda só leva ar
+            if tipo != "TQ":
+                avisos.append("tubo {} ({}) sem caudal".format(t.Id, tipo))
             for nome in ["Qcal", "Dcal", "Velocidade",
                          "Tensao Arrastamento", "h/d"]:
                 escrever(t, nome, 0)
@@ -103,13 +105,12 @@ def calcular(tubos, montante):
                 ocupacao[esg.troco(t)] = (q, dn, d_int)
             continue
 
+        # Os troços a 45° contam com a inclinação máxima dos ramais
         i = esg.inclinacao(t)
+        if esg.e_queda(t):
+            i = regras.INCLINACAO_MAX
 
-        if tipo == "COL":
-            d_cal = rpae.d_rni(q, inclinacao=i, rugosidade=100)
-        else:
-            # Critério do Dim Esgotos: RNI calculados a 1%
-            d_cal = rpae.d_rni(q, rugosidade=100)
+        d_cal = rpae.d_rni(q, inclinacao=i, rugosidade=100)
 
         escrever(t, "Dcal", d_cal)
 

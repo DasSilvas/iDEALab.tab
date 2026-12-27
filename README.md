@@ -282,7 +282,11 @@ Para anular um script, usar Ctrl+Z no Revit.
 **Como escolhe os sítios**
 
 - Tubos de queda: um por zona de águas, embebido no eixo de uma parede exterior que exista em todos os pisos, a 20 cm ou mais de janelas e portas. De preferência num canto, fora de quartos e salas. Acaba 0,60 m acima da última laje.
-- Ramais dos pisos de cima: no teto do piso de baixo, com junções a 45°. No mesmo tubo de queda, as sanitas entram 34 cm acima das águas de sabão.
+- Lavatórios, máquinas, lava-louças e bidés dos pisos de cima: pela parede do próprio piso, até DN75, com 2% e, se não chegar, 3 ou 4%. Só vão pelo teto se a parede for fina de mais, se já levar outro ramal ou se não houver percurso; a lista diz o motivo. Os que ficam lado a lado vão todos pela parede ou nenhum.
+- Restantes ramais dos pisos de cima: no teto do piso de baixo, com junções a 45°. No mesmo tubo de queda, as sanitas entram 28 cm acima das águas de sabão.
+- Todos os ramais entram no tubo de queda a descer a 45°. As distâncias entre peças são as medidas da Plimat (`FORQUILHAS`, `CURVA_45` e `CURVA_90` no `rpae_esgotos.py`).
+- Não se usa DN63, porque não há acessórios: passa a DN75. Os diâmetros interiores são os da Série B (EN 1329), com parede de 3,0 a 3,2 mm; o tipo de tubo do modelo deve ter esse segmento.
+- Caixas: a inclinação é a do tubo, de face a face, e não a distância entre centros. Se os degraus de 5 cm a fizerem passar de 4%, aceita-se menos de 2%, nunca menos de 1%.
 - Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Conta com a altura disponível e desvia-se dos muros.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
 - Não vê sapatas, vigas, nem redes existentes.

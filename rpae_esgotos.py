@@ -31,9 +31,49 @@ VELOCIDADE_MIN = 0.6     # m/s; com muitas gorduras, 1.2
 TAXAS = [(50, 1 / 3.0), (75, 1 / 4.0), (100, 1 / 5.0), (125, 1 / 6.0),
          (9999, 1 / 7.0)]
 
-# Diâmetros interiores de PVC [VP p. 281, quadro CLIV]
-D_INTERIOR = {50: 45.6, 75: 70.6, 90: 85.6, 110: 105.1, 125: 119.5,
-              140: 133.9, 160: 153.0, 200: 191.4, 250: 239.4}
+# Diâmetros interiores do PVC Série B, EN 1329: parede de 3,0 mm até DN90 e
+# de 3,2 mm de DN110 a DN160
+D_INTERIOR = {40: 34.0, 50: 44.0, 75: 69.0, 90: 84.0, 110: 103.6, 125: 118.6,
+              140: 133.6, 160: 153.6, 200: 192.2, 250: 240.2}
+
+# Forquilhas a 45° da Plimat, em mm: (principal, ramal): do centro à ponta
+# a jusante, à ponta a montante e à ponta do ramal
+FORQUILHAS = {
+    (40, 40): (54, 59, 59), (50, 50): (58, 73, 73), (75, 50): (52, 82, 90),
+    (75, 75): (63, 108, 108), (90, 50): (58, 73, 92),
+    (90, 90): (77, 130, 130), (110, 40): (60, 77, 102),
+    (110, 50): (60, 77, 107), (110, 75): (60, 134, 133),
+    (110, 90): (60, 134, 127), (110, 110): (70, 161, 161),
+    (125, 75): (94, 151, 134), (125, 90): (94, 151, 138),
+    (125, 110): (94, 151, 152), (125, 125): (94, 151, 151)}
+
+# Curvas da Plimat, em mm: do centro à ponta do lado maior
+CURVA_45 = {40: 52, 50: 55, 75: 70, 90: 80, 110: 87, 125: 98}
+# O lado curto da curva de 90°, virada ao contrário
+CURVA_90_CURTA = {40: 35, 50: 35, 75: 50, 90: 60, 110: 70}
+CURVA_90 = {40: 66, 50: 80, 75: 101, 90: 106, 110: 121, 125: 136}
+
+
+def dn_comercial(d, item="rni"):
+    """DN que serve para o diâmetro interior d. Sem DN63: não há acessórios."""
+    dn = rpae.d_pvc(d, item)
+    return 75 if dn == 63 else dn
+
+
+def dn_forquilha(principal, ramal):
+    """O menor DN do ramal, igual ou acima, que tem forquilha a 45°."""
+    ha = [r for p, r in FORQUILHAS if p == principal and r >= ramal]
+    return min(ha) if ha else ramal
+
+
+def entrada_45(principal, ramal):
+    """
+    Metros que um ramal desce, e avança, para entrar a 45° num tubo de
+    queda: a perna da forquilha mais a curva.
+    """
+    perna = FORQUILHAS.get((principal, ramal), (0, 0, 220))[2]
+    return (perna + CURVA_45.get(ramal, 110) + 10) / 1000.0 * 0.7071
+
 
 # Distância máxima do tubo de queda à face da caixa, em diâmetros
 # (art. 236.º) [VP p. 229-231]
@@ -176,12 +216,14 @@ def numerar_caixas(pontos, pai, raiz):
 
 
 def cotas_caixas(pontos, tampas, pai, ordem, soleira_raiz,
-                 inclinacao=INCLINACAO, passo=PASSO_ALTURA):
+                 inclinacao=INCLINACAO, passo=PASSO_ALTURA, folga=0.0):
     """
     Cotas de soleira, da última caixa para montante.
 
     A altura é arredondada PARA BAIXO: a soleira sobe um pouco e a
-    inclinação real nunca fica abaixo da pretendida.
+    inclinação real nunca fica abaixo da pretendida. Só se passar de 4%
+    é que se aceita uma altura maior, sem descer de 1%.
+    folga: o que o tubo tem a menos do que a distância entre centros.
 
     Devolve {id: dict(soleira, altura, comprimento, inclinacao)}
     """
@@ -194,11 +236,17 @@ def cotas_caixas(pontos, tampas, pai, ordem, soleira_raiz,
             continue
         jus = r[pai[c]]
         comp = distancia(pontos[c], pontos[pai[c]])
-        minima = jus["soleira"] + inclinacao * comp
+        tubo = max(comp - folga, 0.1)
+        minima = jus["soleira"] + inclinacao * tubo
         altura = math.floor((tampas[c] - minima) / passo + 1e-6) * passo
         soleira = tampas[c] - altura
+        if (soleira - jus["soleira"] > INCLINACAO_MAX * tubo + 1e-6
+                and soleira - passo - jus["soleira"]
+                >= INCLINACAO_MIN * tubo - 1e-6):
+            altura += passo
+            soleira -= passo
         r[c] = {"soleira": soleira, "altura": altura, "comprimento": comp,
-                "inclinacao": ((soleira - jus["soleira"]) / comp
+                "inclinacao": ((soleira - jus["soleira"]) / tubo
                                if comp > 0 else None)}
     return r
 
@@ -359,7 +407,7 @@ def conflitos(linha, outras, centro, raio):
 
 
 # Espaço para as peças (tê, redução e curva), em metros
-TROCO_45 = 0.37          # último troço a 45° antes do entroncamento
+TROCO_45 = 0.16          # último troço a 45° antes do entroncamento
 # Paredes exteriores [(a, b, espessura)], onde os ramais podem entrar para
 # chegar ao tubo de queda, mas não correr ao comprido. Preenchido por quem usa
 PAREDES = []
@@ -417,9 +465,11 @@ def na_parede(linha):
     return r
 
 
-ENTRE_PECAS = 0.46       # entre entroncamentos seguidos, ou até uma curva
-ATE_TQ = 0.60            # do último entroncamento ao tubo de queda
-RETO_MIN = [0.14]        # troço reto entre duas curvas; sanitas, 0,20
+ENTRE_PECAS = 0.24       # entre entroncamentos seguidos, ou até uma curva
+ATE_TQ = 0.36            # do último entroncamento ao tubo de queda
+RETO_MIN = [0.12]        # troço reto entre duas curvas; sanitas, 0,17
+CUSTO_CURVA = 0.5        # cada curva pesa como meio metro de tubo
+CUSTO_RECUO = 3.0        # andar para trás em relação ao tubo de queda
 
 
 def _entradas(s, h, c, minimo=TROCO_45, alvos=()):
@@ -494,6 +544,13 @@ def _tronco(pts, c, obstaculos, para_xy, perto, saida=None,
             return n + (s < ATE_TQ and len(pts) > 1)
         return n + (s - fim < ENTRE_PECAS and len(pts) > 1)
 
+    def feitio(o):
+        """Peso das curvas e dos recuos de um caminho (s, h)."""
+        t = _segmentos(o)
+        recuo = max([0.0] + [b[0] - a[0] for a, b in t])
+        return (CUSTO_CURVA * max(len(t) - 1, 0)
+                + (CUSTO_RECUO + 2.0 * recuo if recuo > 0.02 else 0.0))
+
     def escolher(i):
         s, h = pts[i]
         melhor = None
@@ -509,7 +566,7 @@ def _tronco(pts, c, obstaculos, para_xy, perto, saida=None,
             mau = angulo_mau(xy)
             v = (comprimento(o) + 2.0 * n + 200.0 * mau
                  + 10.0 * na_parede(xy) + 30.0 * fora_da_casa(xy)
-                 + 20.0 * aperto(o[-1][0]))
+                 + 20.0 * aperto(o[-1][0]) + feitio(o))
             if melhor is None or v < melhor[0] - 1e-9:
                 melhor = (v, xy, o[-1][0], n, mau)
         return melhor
@@ -623,9 +680,9 @@ def tracar_ramal(pontos, destino, angulo=0.0, obstaculos=(), saida=None,
                 return (destino[0] + u * cs - v * sn,
                         destino[1] + u * sn + v * cs)
 
-            afastamentos = set([0.0, 0.4, -0.4, 0.6, -0.6])
+            afastamentos = set([0.0, 0.3, -0.3, 0.5, -0.5])
             for i in meus:
-                for d in (-0.4, 0.0, 0.4):
+                for d in (-0.4, -0.2, 0.0, 0.2, 0.4):
                     afastamentos.add(round(meus[i][1] + d, 1))
             afastamentos = sorted([x for x in afastamentos if x == 0
                                    or abs(x) >= TROCO_45],
@@ -680,7 +737,7 @@ def tracar_grupos(grupos, aparelhos, destinos, obstaculos=(), saidas=None):
             ramais = []
             custo = 0.0
             for g in ordem:
-                RETO_MIN[0] = 0.20 if g["sanitas"] else 0.14
+                RETO_MIN[0] = 0.17 if g["sanitas"] else 0.12
                 r = tracar_ramal(
                     dict([(i, aparelhos[i]["ponto"]) for i in g["ids"]]),
                     destinos[destino], aparelhos[g["ids"][0]]["angulo"],

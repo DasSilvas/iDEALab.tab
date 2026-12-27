@@ -68,7 +68,7 @@ def propor(tubos, caixas, avisos):
         if d_cal > 190:
             avisos.append("tubo {} precisa de {:.0f} mm: acima da tabela, "
                           "verificar".format(t.Id, d_cal))
-        dn[t.Id] = rpae.d_pvc(d_cal, ITEM[tipo])
+        dn[t.Id] = regras.dn_comercial(d_cal, ITEM[tipo])
         if tipo in ("TQ", "RNI"):
             trocos.setdefault((tipo, esg.troco(t)), []).append(t.Id)
 
@@ -78,6 +78,8 @@ def propor(tubos, caixas, avisos):
         nome = esg.nome_completo(a)
         # O DN do conector é o mínimo do aparelho; o anexo XIV é a reserva
         minimo = esg.dn_conector(a) or regras.dn_min_ramal(nome)
+        # DN63 não tem acessórios
+        minimo = 75 if minimo == 63 else minimo
         if minimo is None:
             avisos.append("aparelho não reconhecido, sem mínimo aplicado: "
                           "{} (id {})".format(nome, a.Id))
@@ -87,16 +89,20 @@ def propor(tubos, caixas, avisos):
             q = max([esg.caudal(t) for t in ramal])
             if q <= 0:
                 q = regras.caudal_aparelho(nome)
-            # A menor inclinação do ramal; os troços verticais não contam
-            i = [esg.inclinacao(t) for t in ramal if not esg.vertical(t)]
+            # A menor inclinação do ramal; não contam os troços verticais
+            # nem os tocos de nível à saída do aparelho
+            i = [esg.inclinacao(t) for t in ramal if not esg.vertical(t)
+                 and not esg.e_queda(t)
+                 and t.Location.Curve.Length * esg.PE > 0.30]
             i = min(i) if i else regras.INCLINACAO
-            minimo = max(minimo, rpae.d_pvc(
+            minimo = max(minimo, regras.dn_comercial(
                 rpae.d_rni(q, inclinacao=i, rugosidade=100)))
         for t in ramal:
             dn[t.Id] = max(dn[t.Id], minimo)
 
     # O DN não diminui para jusante. Em cada acessório, a jusante está
-    # o tubo com mais caudal; se for igual, coletor > TQ > RNI > ramal.
+    # o tubo com mais caudal; se for igual, coletor > TQ > RNI > ramal
+    # e, por fim, o que está mais abaixo.
     juncoes = []
 
     for f in acessorios():
@@ -104,7 +110,8 @@ def propor(tubos, caixas, avisos):
         if len(ligados) < 2:
             continue
         chave = dict([
-            (t.Id, (round(esg.caudal(t), 3), ORDEM[esg.tipo_tubo(t)]))
+            (t.Id, (round(esg.caudal(t), 3), ORDEM[esg.tipo_tubo(t)],
+                    -round(t.Location.Curve.Evaluate(0.5, True).Z, 4)))
             for t in ligados])
         maior = max(chave.values())
         if maior[0] <= 0:
@@ -125,6 +132,34 @@ def propor(tubos, caixas, avisos):
 
     return (regras.dn_a_jusante(dn, juncoes, list(trocos.values())),
             saida_caixa)
+
+
+def mudar_saida(p, novo, caixa, tubo):
+
+    """
+    Com outro diâmetro, a boca da caixa sobe para a soleira ficar na mesma
+    cota. O tubo solta-se, acompanha a boca e volta a ligar-se.
+    """
+
+    par = [(k, r) for k in esg.conectores(caixa) for r in k.AllRefs
+           if r.Owner.Id == tubo.Id]
+
+    if not par:
+        p.Set(novo)
+        return
+
+    ponta = par[0][1]
+    onde = ponta.Origin
+    par[0][0].DisconnectFrom(ponta)
+    p.Set(novo)
+    doc.Regenerate()
+    boca = min(esg.conectores(caixa),
+               key=lambda k: k.Origin.DistanceTo(onde))
+    ElementTransformUtils.MoveElement(doc, tubo.Id, boca.Origin - onde)
+    doc.Regenerate()
+    ponta = min(esg.conectores(tubo),
+                key=lambda k: k.Origin.DistanceTo(boca.Origin))
+    ponta.ConnectTo(boca)
 
 
 def pontas_soltas():
@@ -181,7 +216,7 @@ def principal():
         p = c.LookupParameter("Diâmetro")
         novo = dn[saida] / 304.8
         if not p.IsReadOnly and abs(p.AsDouble() - novo) > 0.00001:
-            diametros_caixa.append((p, novo))
+            diametros_caixa.append((p, novo, c, doc.GetElement(saida)))
 
     print("DIÂMETROS PROPOSTOS")
 
@@ -222,8 +257,10 @@ def principal():
             t.LookupParameter("Diameter").Set(dn[t.Id] / 304.8)
 
     def mudar_outros():
-        for p, novo in raios + diametros_caixa:
+        for p, novo in raios:
             p.Set(novo)
+        for p, novo, c, tubo in diametros_caixa:
+            mudar_saida(p, novo, c, tubo)
 
     soltas = pontas_soltas()
 

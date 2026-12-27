@@ -17,8 +17,8 @@ import rpae_esgotos as regras
 DIST_ZONA = 2.5          # aparelhos a menos disto são da mesma zona
 ALCANCE_TQ = 6.0         # distância em planta de um aparelho ao tubo de queda
 ESP_MIN_TQ = 0.20        # espessura mínima da parede onde o tubo é embebido
-PERTO_TQ = 0.45          # aparelho mais perto do que isto não deixa montar
-PERTO_SANITAS = 1.20     # com duas ou mais sanitas, para caber o ramal comum
+PERTO_TQ = 0.35          # aparelho mais perto do que isto não deixa montar
+PERTO_SANITAS = 0.60     # com duas ou mais sanitas, para caber o ramal comum
 RAIO_TQ = 0.06           # tubo de 110: tem de caber dentro da parede
 FOLGA_VAO = 0.20         # do eixo do tubo ao limite de uma janela ou porta
 
@@ -218,6 +218,241 @@ def propor_quedas(aparelhos, existentes, paredes, vaos, pisos, baixo):
             r.append({"ponto": melhor[1], "ids": zona, "sala": melhor[2],
                       "canto": melhor[3]})
     return r, falhas
+
+
+# ============================================================
+# RAMAIS PELA PAREDE
+# ============================================================
+
+PAREDE_DN = 0.02         # a parede tem de ter o DN mais isto (m)
+FOLGA_TUBO_VAO = 0.10    # do eixo do tubo a uma janela ou porta
+MAX_PAREDE = 8.0         # percurso máximo pela parede (m)
+
+
+def _projetar(p, a, b):
+    """(posição ao longo de a-b, distância ao eixo, ponto no eixo)"""
+    n = regras.distancia(a, b)
+    ux, uy = (b[0] - a[0]) / n, (b[1] - a[1]) / n
+    s = (p[0] - a[0]) * ux + (p[1] - a[1]) * uy
+    q = (a[0] + ux * s, a[1] + uy * s)
+    return s, regras.distancia(p, q), q
+
+
+def _cruzamento(a, b, c, d):
+    """Onde se cruzam os eixos de duas paredes; None se forem paralelas."""
+    x1, y1 = b[0] - a[0], b[1] - a[1]
+    x2, y2 = d[0] - c[0], d[1] - c[1]
+    det = x1 * y2 - y1 * x2
+    if abs(det) < 0.2 * regras.distancia(a, b) * regras.distancia(c, d):
+        return None
+    t = ((c[0] - a[0]) * y2 - (c[1] - a[1]) * x2) / det
+    return (a[0] + t * x1, a[1] + t * y1)
+
+
+class Paredes(object):
+
+    """Percursos dentro das paredes de um piso, à cota de um tubo."""
+
+    def __init__(self, paredes, vaos, z):
+        """
+        paredes: [(a, b, espessura)]; vaos: [(ponto, largura, zmin, zmax)]
+        z: cota aproximada do tubo
+        """
+        self.paredes = []
+        for a, b, esp in sorted(paredes, key=lambda w: -w[2]):
+            if regras.distancia(a, b) < 0.2:
+                continue
+            # Paredes repetidas no mesmo sítio contam uma vez
+            if [1 for c, d, e in self.paredes
+                    if regras._dist_ponto_seg(a, c, d) < 0.05
+                    and regras._dist_ponto_seg(b, c, d) < 0.05]:
+                continue
+            self.paredes.append((a, b, esp))
+        self.vaos = [(v[0], v[1]) for v in vaos
+                     if v[2] - FOLGA_TUBO_VAO < z < v[3] + FOLGA_TUBO_VAO]
+
+    def encostada(self, ponto, sentido, dn):
+        """
+        (parede, ponto no eixo) em que entra um aparelho, na direção do
+        conector; ou (None, motivo).
+        """
+        motivo = "não está encostado a uma parede"
+        melhor = None
+        for n, (a, b, esp) in enumerate(self.paredes):
+            comp = regras.distancia(a, b)
+            s, dist, q = _projetar(ponto, a, b)
+            if not 0 <= s <= comp or not 0.0 < dist <= 0.35:
+                continue
+            frente = ((q[0] - ponto[0]) * sentido[0]
+                      + (q[1] - ponto[1]) * sentido[1]) / dist
+            if frente < 0.95:
+                continue
+            if melhor is None or dist < melhor[0]:
+                melhor = (dist, n, q, esp)
+        if melhor is None:
+            return None, motivo
+        dist, n, q, esp = melhor
+        if esp < dn / 1000.0 + PAREDE_DN:
+            return None, "a parede tem {:.0f} mm e não leva DN{}".format(
+                esp * 1000, dn)
+        if dist < regras.CURVA_90_CURTA.get(dn, 140) / 1000.0 + 0.007:
+            return None, ("só há {:.0f} mm até ao eixo da parede e a curva "
+                          "não cabe".format(dist * 1000))
+        return n, q
+
+    def leva(self, linha, dn, desde):
+        """
+        Se as paredes por onde passa a linha levam o DN, nos últimos
+        metros (desde) até ao tubo de queda.
+        """
+        resto = 0.0
+        for a, b in reversed(list(zip(linha[:-1], linha[1:]))):
+            if resto >= desde - 0.05:
+                break
+            comp = regras.distancia(a, b)
+            resto += comp
+            if comp < 0.05:
+                continue
+            m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            if not [w for w in self.paredes
+                    if w[2] >= dn / 1000.0 + PAREDE_DN
+                    and regras._dist_ponto_seg(m, w[0], w[1]) < 0.05]:
+                return False
+        return True
+
+    def _livre(self, a, b):
+        n = regras.distancia(a, b)
+        if n < 0.01:
+            return True
+        for v, larg in self.vaos:
+            s, dist, q = _projetar(v, a, b)
+            m = larg / 2.0 + FOLGA_TUBO_VAO
+            if dist < 0.3 and -m < s < n + m:
+                return False
+        return True
+
+    def caminho(self, inicio, fim, dn):
+        """
+        Pontos do percurso mais curto, pelos eixos das paredes, entre dois
+        pontos que já estão nos eixos; None se não houver.
+        """
+        nos = {}
+        por_parede = {}
+
+        def no(p):
+            for k in nos:
+                if regras.distancia(nos[k], p) < 0.02:
+                    return k
+            nos[len(nos)] = p
+            return len(nos) - 1
+
+        servem = [n for n, w in enumerate(self.paredes)
+                  if w[2] >= dn / 1000.0 + PAREDE_DN]
+        for n in servem:
+            a, b, esp = self.paredes[n]
+            comp = regras.distancia(a, b)
+            pontos = []
+            for p in (inicio, fim):
+                s, dist, q = _projetar(p, a, b)
+                if dist < 0.05 and -0.1 <= s <= comp + 0.1:
+                    pontos.append(p)
+            for m in servem:
+                if m == n:
+                    continue
+                c, d, e = self.paredes[m]
+                x = _cruzamento(a, b, c, d)
+                if x and regras._dist_ponto_seg(x, a, b) < e / 2 + 0.1 \
+                        and regras._dist_ponto_seg(x, c, d) < esp / 2 + 0.1:
+                    pontos.append(x)
+            ids = sorted(set([no(p) for p in pontos]),
+                         key=lambda k: _projetar(nos[k], a, b)[0])
+            por_parede[n] = ids
+        vizinhos = dict([(k, set()) for k in nos])
+        for ids in por_parede.values():
+            for i, j in zip(ids[:-1], ids[1:]):
+                if self._livre(nos[i], nos[j]):
+                    vizinhos[i].add(j)
+                    vizinhos[j].add(i)
+        i0, i1 = no(inicio), no(fim)
+        if i0 not in vizinhos or i1 not in vizinhos:
+            return None
+        custo, antes, feitos = {i0: 0.0}, {}, set()
+        while True:
+            abertos = [k for k in custo if k not in feitos]
+            if not abertos:
+                return None
+            k = min(abertos, key=lambda x: custo[x])
+            if k == i1:
+                break
+            feitos.add(k)
+            for v in vizinhos[k]:
+                c = custo[k] + regras.distancia(nos[k], nos[v])
+                if c < custo.get(v, 1e9):
+                    custo[v], antes[v] = c, k
+        r = [nos[i1]]
+        while k != i0:
+            k = antes[k]
+            r.insert(0, nos[k])
+        if regras.comprimento(r) > MAX_PAREDE:
+            return None
+        # Tirar os pontos a meio de um troço reto
+        n = 1
+        while n < len(r) - 1:
+            if regras._dist_ponto_seg(r[n], r[n - 1], r[n + 1]) < 0.01:
+                r.pop(n)
+            else:
+                n += 1
+        # Paredes um pouco tortas: a curva não aceita mais de 90°
+        for n in range(len(r) - 2, 0, -1):
+            a, b, c = r[n - 1], r[n], r[n + 1]
+            ab, bc = regras.distancia(a, b), regras.distancia(b, c)
+            u = ((b[0] - a[0]) / ab, (b[1] - a[1]) / ab)
+            frente = (c[0] - b[0]) * u[0] + (c[1] - b[1]) * u[1]
+            recuo = 0.01 * bc - frente
+            if -0.05 * bc < frente < 0 and recuo < ab / 2:
+                r[n] = (b[0] - u[0] * recuo, b[1] - u[1] * recuo)
+        return r
+
+
+def ao_longo(linha, p, tolerancia=0.05):
+    """Metros de p até ao fim da linha; None se não estiver nela."""
+    resto = 0.0
+    for a, b in reversed(list(zip(linha[:-1], linha[1:]))):
+        if regras._dist_ponto_seg(p, a, b) < tolerancia:
+            return resto + regras.distancia(p, b)
+        resto += regras.distancia(a, b)
+    return None
+
+
+def cotas_parede(chefe, outros, i, dn):
+    """
+    Cotas de um ramal pela parede, com inclinação i.
+    chefe: (s, zc, dn do ramal); outros: {id: (s, zc, dn do ramal)}
+    s: metros até ao tubo de queda; zc: cota do conector
+
+    Cada aparelho entra na parede, curva e desce a 45° até ao ramal.
+    Devolve (z0, descida do chefe, {id: descida}); a cota do ramal a s
+    metros do tubo de queda é z0 + i*s. None se não couber.
+    """
+    def minimo(ramal):
+        perna = regras.FORQUILHAS.get((dn, ramal), (0, 0, 220))[2]
+        return (regras.CURVA_90[ramal] + perna + 10) / 1000.0 * 0.7071
+
+    s, zc, meu = chefe
+    primeiro = (regras.CURVA_90[meu] + regras.CURVA_45[meu] + 10) \
+        / 1000.0 * 0.7071
+    z0 = zc - i * s
+    if outros:
+        z0 = min([z0] + [z - minimo(r) - i * (x - minimo(r))
+                         for x, z, r in outros.values()])
+    d = (zc - z0 - i * s) / (1 - i)
+    if d < 0.005:
+        d = 0.0
+    elif d < primeiro:
+        d = primeiro
+        z0 = zc - d - i * (s - d)
+    return z0, d, dict([(k, (z - z0 - i * x) / (1 - i))
+                        for k, (x, z, r) in outros.items()])
 
 
 # ============================================================

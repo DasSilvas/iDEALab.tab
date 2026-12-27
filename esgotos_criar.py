@@ -10,6 +10,7 @@ from Autodesk.Revit.DB.Plumbing import (Pipe, PipeType, PipingSystemType,
                                         PlumbingUtils)
 
 import esgotos as esg
+import rpae_esgotos as regras
 
 PE = esg.PE
 TIPO_TUBO = "PVC"
@@ -84,6 +85,7 @@ class Rede(object):
         mudar em linha reta, leva uma redução.
         """
         limpos, tam = [pontos[0]], []
+        curto = xyz(pontos[1]).DistanceTo(xyz(pontos[0])) * PE < 0.13
         for n, p in enumerate(pontos[1:]):
             if xyz(p).DistanceTo(xyz(limpos[-1])) * PE > 0.02:
                 limpos.append(p)
@@ -111,9 +113,28 @@ class Rede(object):
             if alinhado(n + 1):
                 self.doc.Create.NewTransitionFitting(a, b)
             else:
-                self.doc.Create.NewElbowFitting(a, b)
+                f = self.doc.Create.NewElbowFitting(a, b)
+                if n == 0 and curto:
+                    self._lado_curto(f, tubos[0], limpos[0], p)
         self.doc.Regenerate()
         return tubos
+
+    def _lado_curto(self, curva, toco, inicio, p):
+        """
+        À saída do aparelho há pouco espaço: a boca da curva fica para o
+        outro lado, se a família o permitir.
+        """
+        inverter = curva.LookupParameter("Invert_Orientation")
+        if inverter is None or inverter.IsReadOnly:
+            return
+        self.doc.Regenerate()
+        lados = dict([(c.Origin.DistanceTo(p), c)
+                      for c in esg.conectores(curva)])
+        meu = min(esg.conectores(curva),
+                  key=lambda c: c.Origin.DistanceTo(xyz(inicio)))
+        if meu.Origin.DistanceTo(p) > min(lados) + 0.001:
+            inverter.Set(1 - inverter.AsInteger())
+            self.doc.Regenerate()
 
     def tampar(self, tubo):
         """Tampa na ponta livre do tubo (o terminal na cobertura)."""
@@ -156,6 +177,10 @@ class Rede(object):
         O Revit só monta o tê a 90° pela API: monta-se com um tubo
         provisório, acerta-se o ângulo no conector e liga-se o ramal.
         """
+        par = tuple([int(round(t * 304.8 * 2)) for t in (
+            a.Radius, boca(ramal, p).Radius)])
+        if par[0] <= 125 and par not in regras.FORQUILHAS:
+            raise Exception("não há forquilha a 45° de {}x{}".format(*par))
         c = boca(ramal, p)
         longe = max([k.Origin for k in esg.conectores(ramal)],
                     key=lambda o: o.DistanceTo(p))
