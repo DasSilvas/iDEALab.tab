@@ -58,6 +58,7 @@ uidoc = __revit__.ActiveUIDocument
 doc = uidoc.Document
 PE = esg.PE
 avisos = []
+lido = {}        # arquitetura e terreno, para não ler duas vezes
 
 
 def ponto_xyz(p, z):
@@ -207,9 +208,13 @@ def q_calculo(lista):
         sum([a["q"] for a in lista]), len(lista), len(sim), sum(sim))
 
 
-def propor():
+def propor(altura_nova=None):
 
-    casa = arq.Arquitetura(doc)
+    """altura_nova: altura a dar à caixa de ramal, em vez da que tem."""
+
+    if "casa" not in lido:
+        lido["casa"] = arq.Arquitetura(doc)
+    casa = lido["casa"]
     todos = ler_aparelhos(casa)
 
     if not todos:
@@ -252,7 +257,7 @@ def propor():
     else:
         e = escolher_final(list(elementos.values()))
         final = str(e.Id)
-        altura = esg.altura_caixa(doc, e)
+        altura = altura_nova or esg.altura_caixa(doc, e)
         saida_final = saida_da_caixa(e)
 
         if publica:
@@ -279,7 +284,9 @@ def propor():
                           [cima[i]["nome"] for i in zona])))
 
     # Caixas
-    terreno = proposta.Terreno(salas0, muros, proposta.MEIA_NOVA)
+    if "terreno" not in lido:
+        lido["terreno"] = proposta.Terreno(salas0, muros, proposta.MEIA_NOVA)
+    terreno = lido["terreno"]
     limite = regras.DIST_TQ_CAIXA * DN_TQ / 1000.0
     # Percurso possível com a altura da caixa de ramal, para os ramais
     # ainda passarem por baixo da laje
@@ -708,6 +715,13 @@ def criar_caixas(d, caixas, com_saida):
             if t.Id != caixas[c].GetTypeId():
                 caixas[c].ChangeTypeId(t.Id)
 
+        elif c == final and abs(
+                esg.altura_caixa(doc, caixas[c]) - altura) > 0.002:
+            # Troca o type: a caixa mantém o sítio, o topo e os parâmetros
+            t = type_com_altura(modelo, altura)
+            caixas[c].ChangeTypeId(t.Id)
+            doc.Regenerate()
+
         e = caixas[c]
 
         if c not in com_saida and (c != final or d["publica"] is not None):
@@ -1044,8 +1058,8 @@ def criar(d):
 def altura_em_falta(d):
 
     """
-    Texto a explicar que altura precisa a caixa de ramal, ou None se a
-    rede couber com a que tem.
+    (texto, altura): a explicação e a altura que a caixa de ramal precisa,
+    ou None se não houver nenhuma que sirva. (None, None) se a rede couber.
     """
 
     final = d["final"]
@@ -1054,7 +1068,7 @@ def altura_em_falta(d):
                          for c in d["cotas"] if c != final])
 
     if falta < 0.001:
-        return None
+        return None, None
 
     # Também os ramais têm de passar por baixo da laje
     for a in d["baixo"].values():
@@ -1078,13 +1092,13 @@ def altura_em_falta(d):
 
     if maxima is not None:
         maxima = math.floor(maxima / passo + 1e-6) * passo
-        if maxima < minima:
-            return texto + (". Atenção: assim fica baixa de mais para a "
-                            "caixa pública, rever as cotas.")
+        if maxima < minima - 0.001:
+            return texto + (". Mas assim fica baixa de mais para a caixa "
+                            "pública: rever as cotas."), None
         if maxima > minima:
             texto += " a {:.2f} m".format(maxima)
 
-    return texto + " e correr outra vez."
+    return texto + ".", minima
 
 
 def principal():
@@ -1101,20 +1115,59 @@ def principal():
     print(resumo)
 
     modo = MODO
-    falta = altura_em_falta(d)
+    falta, altura = altura_em_falta(d)
 
     if falta:
         print("")
-        print("NÃO DÁ PARA CRIAR: " + falta)
+        print("A REDE NÃO CABE: " + falta)
+
+        final = d["elementos"].get(d["final"])
+        if final is not None and esg.ligacoes_caixa(doc, final)[0]:
+            altura = None       # já tem tubo de saída: não mexer
+        corrigir = None
+        if altura:
+            corrigir = ("Mudar a caixa de ramal para {:.2f} m e criar "
+                        "tudo".format(altura))
+
+        if modo is None:
+            from pyrevit import forms
+            escolha = forms.alert(
+                "A rede não cabe com esta caixa de ramal.", sub_msg=falta,
+                title=__title__, options=[o for o in [
+                    corrigir, "Só marcar com linhas", "Fechar"] if o])
+            if corrigir and escolha == corrigir:
+                modo = "corrigir"
+            elif escolha == "Só marcar com linhas":
+                modo = "marcas"
+            else:
+                modo = "ver"
+
         if modo == "criar":
             return
 
-    if modo is None and falta:
-        from pyrevit import forms
-        escolha = forms.alert(
-            "Ainda não dá para criar a rede.", sub_msg=falta,
-            title=__title__, options=["Só marcar com linhas", "Fechar"])
-        modo = "marcas" if escolha == "Só marcar com linhas" else "ver"
+        if modo == "corrigir":
+            if not altura:
+                return
+            # Com outra altura o traçado pode mudar: calcular de novo
+            for volta in range(4):
+                del avisos[:]
+                d = propor(altura)
+                falta, outra = altura_em_falta(d)
+                if not falta:
+                    break
+                if not outra or outra <= altura:
+                    raise Exception("Não encontrei uma altura que sirva. "
+                                    + falta)
+                altura = outra
+            else:
+                raise Exception("Não encontrei uma altura que sirva. "
+                                + falta)
+            print("")
+            print("=== COM A CAIXA DE RAMAL A {:.2f} m ===".format(altura))
+            escrever(d)
+
+    if modo == "corrigir":
+        modo = "criar"
 
     if modo is None:
         from pyrevit import forms

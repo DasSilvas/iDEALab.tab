@@ -275,6 +275,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 - As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
 - Um tubo de queda que já tenha uma marca TQ.nn fica com ela.
+- Se a rede não couber com a altura da caixa de ramal, o script propõe a altura certa e, com um sim, troca o type da caixa no mesmo sítio.
 - Um ramal que o Revit não consiga montar fica em linhas, com o motivo na lista.
 - O topo do tubo de queda leva uma tampa: com as duas pontas abertas, o Revit não passa o caudal.
 

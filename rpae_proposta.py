@@ -236,6 +236,7 @@ class Terreno(object):
         self.muros = muros
         self.meia = meia
         self._casa = {}
+        self._malha = {}
         self._passa = {}
         self.meios = {}
 
@@ -253,6 +254,18 @@ class Terreno(object):
                     break
             self._casa[k] = d
         return self._casa[k]
+
+    def _debaixo(self, p):
+        """Está por baixo da casa? Numa malha de 10 cm, para ser rápido."""
+        k = (int(round(p[0] * 10)), int(round(p[1] * 10)))
+        if k not in self._malha:
+            q, lim = (k[0] / 10.0, k[1] / 10.0), PAREDE + 0.1
+            self._malha[k] = bool([
+                1 for pol, b in zip(self.pols, self.bb)
+                if b[0] - lim < q[0] < b[2] + lim
+                and b[1] - lim < q[1] < b[3] + lim
+                and dist_poligono(q, pol) < lim])
+        return self._malha[k]
 
     def livre(self, p):
         """Cabe aqui uma caixa?"""
@@ -272,8 +285,8 @@ class Terreno(object):
             mau = 0
             for i in range(1, n):
                 t = i / float(n)
-                if self.casa((a[0] + (b[0] - a[0]) * t,
-                              a[1] + (b[1] - a[1]) * t)) < PAREDE + 0.1:
+                if self._debaixo((a[0] + (b[0] - a[0]) * t,
+                                  a[1] + (b[1] - a[1]) * t)):
                     mau += 1
             self._passa[k] = mau * comp / n
         return self._passa[k]
