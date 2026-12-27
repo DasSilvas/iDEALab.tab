@@ -36,6 +36,9 @@ PARAM_PUBLICA = "Caixa Publica"
 # Nomes dos compartimentos do link, {id do aparelho: nome}: ver ler_nomes
 NOMES_SALAS = {}
 
+# Identifica a marca que o botão 1 deixa no que cria, para o 4 o apagar
+GUID_CRIADO = "5b0f6c1e-7a2d-4c53-9f38-1e86233a0c41"
+
 PE = 0.3048
 
 
@@ -208,6 +211,13 @@ def troco(tubo):
 def inclinacao(tubo):
     return abs(tubo.get_Parameter(
         BuiltInParameter.RBS_PIPE_SLOPE).AsDouble())
+
+
+def a_prumo(tubo):
+    """Vertical a sério: as diagonais a 45° do pé não contam."""
+    o = [c.Origin for c in conectores(tubo)]
+    return (len(o) == 2 and abs(o[0].X - o[1].X) + abs(o[0].Y - o[1].Y)
+            < 0.05 * abs(o[0].Z - o[1].Z))
 
 
 def e_queda(tubo):
@@ -503,6 +513,38 @@ class Avisos(IFailuresPreprocessor):
                 self.erros.append(falha.GetDescriptionText())
                 resultado = FailureProcessingResult.ProceedWithRollBack
         return resultado
+
+
+def _esquema():
+    from Autodesk.Revit.DB import ExtensibleStorage as ES
+    from System import Guid, String
+    g = Guid(GUID_CRIADO)
+    esquema = ES.Schema.Lookup(g)
+    if esquema is None:
+        b = ES.SchemaBuilder(g)
+        b.SetReadAccessLevel(ES.AccessLevel.Public)
+        b.SetWriteAccessLevel(ES.AccessLevel.Public)
+        b.SetSchemaName("iDEALab_Esgotos")
+        b.AddSimpleField("Origem", String)
+        esquema = b.Finish()
+    return ES, esquema
+
+
+def marcar_criado(e):
+    """Marca invisível: foi o botão 1 que criou este elemento."""
+    from System import String
+    ES, esquema = _esquema()
+    dados = ES.Entity(esquema)
+    dados.Set[String]("Origem", "1-Tracado")
+    e.SetEntity(dados)
+
+
+def criados(doc):
+    """Os elementos criados pelo botão 1, e só esses."""
+    from System import Guid
+    ES, esquema = _esquema()
+    return list(FilteredElementCollector(doc).WhereElementIsNotElementType()
+                .WherePasses(ES.ExtensibleStorageFilter(Guid(GUID_CRIADO))))
 
 
 def executar(doc, nome, funcao):

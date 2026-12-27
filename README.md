@@ -217,15 +217,21 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 ## Esgotos (menu `Esgotos`)
 
-> Primeira versão. Os botões 1 e 2 já correram no Revit 2027, numa cópia de um modelo (moradia de dois pisos, 19 aparelhos). O botão 3 está por testar. Usar sempre uma cópia.
+> Os quatro botões já correram no Revit 2027, numa cópia de um modelo (moradia de dois pisos, 19 aparelhos). Falta experimentar noutros projetos: aí, começar por "Só marcar com linhas". Usar sempre uma cópia.
 
 | Botão | O que faz | Altera |
 |---|---|---|
 | **1-Traçado Esgotos** | A partir dos aparelhos e da caixa de ramal, propõe tubos de queda, caixas e coletores. Depois de confirmar, só marca com linhas ou cria-os | Linhas; caixas e tubos, se confirmado |
 | **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
+| **4-Apagar Rede** | Apaga o que o botão 1 criou, para voltar a traçar. Pode manter as caixas, os tubos de queda ou ambos | **Apaga elementos** |
 
-**Ordem: 1 → acabar o que ficar em linhas → 2 → 3 → 2**
+**Ordem: 1 → acabar o que ficar em linhas → 2.** Os DN já saem certos do botão 1; o 3 (e outra vez o 2) só é preciso se a rede for alterada à mão.
+
+**Voltar a traçar: 4 → mover caixas ou tubos de queda, ou mudar a parede no link → 1**
+
+- O botão 4 só apaga o que o botão 1 criou: cada elemento leva uma marca invisível. Ficam a caixa de ramal, a caixa pública, os aparelhos e o que foi colocado à mão. Redes criadas antes de 27/12/2026 não têm a marca: apagam-se à mão.
+- Um tubo de queda mantido fica só com a prumada e a marca TQ.nn; o botão 1 volta a fazer-lhe o pé e as entradas.
 
 **Preparar o modelo**
 
@@ -275,7 +281,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 - As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
 - Um tubo de queda que já tenha uma marca TQ.nn fica com ela.
-- Se a rede não couber com a altura da caixa de ramal, o script propõe a altura certa e, com um sim, troca o type da caixa no mesmo sítio.
+- Se a rede não couber com a altura da caixa de ramal, ou se o tubo até à caixa pública passar de 4%, o script propõe a altura certa e, com um sim, troca o type da caixa no mesmo sítio.
 - Um ramal que o Revit não consiga montar fica em linhas, com o motivo na lista.
 - O topo do tubo de queda leva uma tampa: com as duas pontas abertas, o Revit não passa o caudal.
 
@@ -283,15 +289,21 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 - Tubos de queda: um por zona de águas, embebido no eixo de uma parede exterior que exista em todos os pisos, a 20 cm ou mais de janelas e portas. De preferência num canto, fora de quartos e salas. Acaba 0,60 m acima da última laje.
 - Lavatórios, máquinas, lava-louças e bidés dos pisos de cima: pela parede do próprio piso, até DN75, com 2% e, se não chegar, 3 ou 4%. Só vão pelo teto se a parede for fina de mais, se já levar outro ramal ou se não houver percurso; a lista diz o motivo. Os que ficam lado a lado vão todos pela parede ou nenhum.
-- Restantes ramais dos pisos de cima: no teto do piso de baixo, com junções a 45°. No mesmo tubo de queda, as sanitas entram 28 cm acima das águas de sabão.
+- Sanitas dos pisos de cima: também pela parede, se a espessura chegar. Uma sozinha entra na parede do tubo de queda; várias levam um ramal reto por trás, com as entradas a 45° na horizontal (cerca de 27 cm para DN110). Se não couberem, a lista diz a espessura que falta e quanto o ramal das águas de sabão podia subir. O script nunca altera a parede.
+- Restantes ramais dos pisos de cima: por baixo da laje, com junções a 45°. No mesmo tubo de queda, as sanitas entram 28 cm acima das águas de sabão.
+- Bocas de limpeza: em cada RNI, uma na ponta a montante e uma em cada mudança de direção. A curva dá lugar a uma forquilha a 45° com tampão, alinhada com o troço a jusante. Se não houver espaço, o script diz.
+- Altura para o teto falso: por compartimento, a parte de baixo do tubo mais baixo e, se houver teto no link, se cabe.
 - Todos os ramais entram no tubo de queda a descer a 45°. As distâncias entre peças são as medidas da Plimat (`FORQUILHAS`, `CURVA_45` e `CURVA_90` no `rpae_esgotos.py`).
 - Não se usa DN63, porque não há acessórios: passa a DN75. Os diâmetros interiores são os da Série B (EN 1329), com parede de 3,0 a 3,2 mm; o tipo de tubo do modelo deve ter esse segmento.
 - Caixas: a inclinação é a do tubo, de face a face, e não a distância entre centros. Se os degraus de 5 cm a fizerem passar de 4%, aceita-se menos de 2%, nunca menos de 1%.
-- Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Conta com a altura disponível e desvia-se dos muros.
+- Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Procuram-se até 3 m de cada fachada e no prolongamento dessa faixa até à caixa de ramal. Os coletores vão de preferência paralelos às fachadas e afastados da casa; só o último troço pode ir enviesado. Os pesos estão no início do `rpae_proposta.py`.
+- As caixas já no modelo ficam onde estão e o script liga-as; só põe outra se for preciso (mais de 15 m ou ângulo inferior a 90°).
+- Sem toposolid, a tampa das caixas novas fica 0,02 m abaixo do piso 0.
+- Coletores: nascem com o DN calculado, no mínimo 125.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** caixas de pavimento, bocas de limpeza e pluviais.
+**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 

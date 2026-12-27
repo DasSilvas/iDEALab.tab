@@ -143,27 +143,32 @@ class Arquitetura(object):
 
     def _ler_solidos(self, fontes):
         self.solidos = []           # (sólido, inversa, transformação, terreno)
+        self.tetos = []             # o mesmo, para os tetos falsos
         for d, t in fontes:
             for cat in [BuiltInCategory.OST_Toposolid,
                         BuiltInCategory.OST_Floors,
-                        BuiltInCategory.OST_Roofs]:
+                        BuiltInCategory.OST_Roofs,
+                        BuiltInCategory.OST_Ceilings]:
+                lista = (self.tetos if cat == BuiltInCategory.OST_Ceilings
+                         else self.solidos)
                 for e in _lista(d, cat):
                     if not _atual(e):
                         continue
                     g = e.get_Geometry(Options())
                     for s in g or []:
                         if isinstance(s, Solid) and s.Volume > 0:
-                            self.solidos.append((
+                            lista.append((
                                 s, t.Inverse, t,
                                 cat == BuiltInCategory.OST_Toposolid))
 
-    def cotas(self, ponto, so_terreno=False):
+    def cotas(self, ponto, so_terreno=False, solidos=None):
         """Cotas das faces de cima do que há na vertical do ponto."""
         r = []
         a = XYZ(ponto[0] / PE, ponto[1] / PE, -3000)
         b = XYZ(ponto[0] / PE, ponto[1] / PE, 3000)
         opcoes = SolidCurveIntersectionOptions()
-        for s, inv, t, terreno in self.solidos:
+        for s, inv, t, terreno in (self.solidos if solidos is None
+                                   else solidos):
             if so_terreno and not terreno:
                 continue
             x = s.IntersectWithCurve(
@@ -174,11 +179,18 @@ class Arquitetura(object):
                               for k in (0, 1)]) * PE)
         return sorted(r)
 
+    def teto(self, ponto, z0, z1):
+        """Face de cima do teto falso entre duas cotas; None se não houver."""
+        r = [c for c in self.cotas(ponto, solidos=self.tetos) if z0 < c < z1]
+        return max(r) if r else None
+
     def tampa(self, ponto, cota_piso):
         """
         Cota da tampa de uma caixa: o terreno, ou o pavimento exterior que
-        lá esteja por cima. None se não houver nada.
+        lá esteja por cima. None sem toposolid ou fora dele.
         """
+        if not [1 for s in self.solidos if s[3]]:
+            return None
         z = [c for c in self.cotas(ponto) if c <= cota_piso + 0.05]
         return max(z) if z else None
 

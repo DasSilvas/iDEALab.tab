@@ -39,6 +39,10 @@ def xyz(p):
     return XYZ(p[0] / PE, p[1] / PE, p[2] / PE)
 
 
+def ponto(v):
+    return (v.X * PE, v.Y * PE, v.Z * PE)
+
+
 def nivel(doc, z):
     """O nível mais próximo da cota, em metros."""
     return min(list(FilteredElementCollector(doc).OfClass(Level)),
@@ -60,6 +64,7 @@ class Rede(object):
         self.tipo = por_nome(doc, PipeType, TIPO_TUBO)
         self.sistema = por_nome(doc, PipingSystemType, esg.SISTEMA)
         self.feitos = []        # (tubo, sentido) para conferir
+        self.desvios = []       # acertos de posição dos tês (m)
 
     def tubo(self, a, b, dn):
         t = Pipe.Create(self.doc, self.sistema.Id, self.tipo.Id,
@@ -141,6 +146,52 @@ class Rede(object):
         PlumbingUtils.PlaceCapOnOpenEnds(
             self.doc, tubo.Id, ElementId.InvalidElementId)
         self.doc.Regenerate()
+
+    def tampar_em(self, tubos, onde):
+        """Tampa na ponta livre que estiver neste ponto."""
+        for t in tubos:
+            for c in esg.conectores(t):
+                if (not c.IsConnected and c.Origin.DistanceTo(xyz(onde))
+                        * PE < 0.02):
+                    self.tampar(t)
+                    return
+        raise Exception("não encontrei a ponta da boca de limpeza")
+
+    def no_fim(self, tubos, onde):
+        """O tubo com a ponta livre neste ponto."""
+        for t in tubos:
+            for c in esg.conectores(t):
+                if (not c.IsConnected and c.Origin.DistanceTo(xyz(onde))
+                        * PE < 0.02):
+                    return t
+        raise Exception("o ramal não chega ao tubo de queda")
+
+    def acrescentar_pe(self, tubos, pontos):
+        """
+        Uma prumada já no modelo, solta em baixo: acerta-se a ponta e
+        faz-se o pé até à caixa. pontos: os de pe_de_tubo.
+        """
+        t = min(tubos, key=lambda t: min(
+            [c.Origin.Z for c in esg.conectores(t)]))
+        c = min(esg.conectores(t), key=lambda c: c.Origin.Z)
+        alto = max([k.Origin.Z for k in esg.conectores(t)])
+        if c.IsConnected:
+            return tubos
+        p = xyz(pontos[1])
+        if alto * PE < pontos[1][2] + 0.3:
+            raise Exception("o tubo de queda {} está todo abaixo da "
+                            "caixa".format(t.Id))
+        c.Origin = XYZ(c.Origin.X, c.Origin.Y, p.Z)
+        self.doc.Regenerate()
+        pe = self.cadeia(pontos[1:], int(round(t.Diameter * 304.8)))
+        self.doc.Create.NewElbowFitting(boca(t, p), boca(pe[0], p))
+        self.doc.Regenerate()
+        topo = max(tubos, key=lambda t: max(
+            [k.Origin.Z for k in esg.conectores(t)]))
+        if not max(esg.conectores(topo),
+                   key=lambda k: k.Origin.Z).IsConnected:
+            self.tampar(topo)
+        return tubos + pe
 
     def ligar_aparelho(self, conector, tubo):
         b = boca(tubo, conector.Origin)
@@ -227,6 +278,18 @@ class Rede(object):
         if d.CoordinateSystem.BasisZ.DotProduct(u) < 0.9999:
             raise Exception("o tê não aceita {:.0f}°".format(
                 math.degrees(angulo)))
+
+        # Com o ângulo mudado, o eixo da derivação já não passa no ponto:
+        # o tê desliza na linha principal até ficar no eixo do ramal
+        fora = d.Origin - p
+        lado = fora.DotProduct(perp) / u.DotProduct(perp)
+        desvio = fora.DotProduct(w) - lado * u.DotProduct(w)
+        if abs(desvio) * PE > 0.0005:
+            ElementTransformUtils.MoveElement(
+                self.doc, te.Id, w.Multiply(-desvio))
+            self.doc.Regenerate()
+            d = derivacao()
+        self.desvios.append(round(desvio * PE, 4))
 
         if reducao is not None:
             topo = max(esg.conectores(reducao), key=lambda k: k.Radius)
