@@ -461,6 +461,11 @@ def aparelhos_a_montante(doc, tubos, caixas, caudal_por_nome):
 # CAIXAS
 # ============================================================
 
+def marca_de(e):
+    return e.get_Parameter(
+        BuiltInParameter.ALL_MODEL_MARK).AsString() or ""
+
+
 def meia_largura(caixa):
     """Metade da largura e do comprimento em planta (x, y), em metros."""
     bb = caixa.get_BoundingBox(None)

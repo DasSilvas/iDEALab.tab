@@ -298,12 +298,15 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Caixas: a inclinação é a do tubo, de face a face, e não a distância entre centros. Se os degraus de 5 cm a fizerem passar de 4%, aceita-se menos de 2%, nunca menos de 1%.
 - Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Procuram-se até 3 m de cada fachada e no prolongamento dessa faixa até à caixa de ramal. Os coletores vão de preferência paralelos às fachadas e afastados da casa; só o último troço pode ir enviesado. Os pesos estão no início do `rpae_proposta.py`.
 - As caixas já no modelo ficam onde estão e o script liga-as; só põe outra se for preciso (mais de 15 m ou ângulo inferior a 90°).
+- Ao correr outra vez, as caixas são renumeradas de montante para jusante, com o `Mark`, as cotas e o `Troço` do tubo de saída. Os RNI também; um tubo de queda já marcado fica com a marca que tem.
+- Na janela, antes de criar, aparecem os avisos que obrigam a decidir: tubo de queda a mais de 10 x DN da caixa, entrada a menos de 90°, coletor que já não chega à caixa seguinte e caixa que não recebe nada.
+- Depois de mover ou apagar caixas numa rede já criada: botão 4 a manter as caixas, e só depois o botão 1.
 - Sem toposolid, a tampa das caixas novas fica 0,02 m abaixo do piso 0.
 - Coletores: nascem com o DN calculado, no mínimo 125.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
+**Ainda não faz:** relatório de cálculo em Excel (folhas RNI, tubos de queda e coletores), criar o parâmetro `Taxa Ocupacao` nos tubos, bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
