@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 
 __title__ = "2-Cálculo Esgotos"
-__doc__ = "Calcula e preenche os parâmetros de dimensionamento dos esgotos. Não altera diâmetros"
+__doc__ = "Marca a rede (caixas, coletores, tubos de queda e RNI), calcula e preenche os parâmetros. Não altera a geometria"
 __author__ = "Joao Ferreira, OE nº 86233"
 
 # ============================================================
 # ORDEM DOS SCRIPTS: 2 -> 3 -> 2 (velocidades e h/D finais)
+#
+# Antes de calcular, marca a rede pelas ligações dos tubos: serve para as
+# redes modeladas à mão e acerta as marcas depois de alterações.
 # ============================================================
 
 import os
@@ -21,6 +24,7 @@ from Autodesk.Revit.DB import *
 
 import esgotos as esg
 import esgotos_arq as arq
+import esgotos_marcas
 import rpae
 import rpae_esgotos as regras
 
@@ -164,7 +168,7 @@ def principal():
     tubos = esg.tubos_esgoto(doc)
     caixas = esg.obter_caixas(doc)
 
-    esg.validar(tubos, caixas)
+    esg.validar_parametros(tubos, caixas)
 
     sem_saida = 0
 
@@ -188,6 +192,11 @@ def principal():
     tg.Start()
 
     try:
+        marcas = esgotos_marcas.Marcas(doc, tubos, caixas)
+        marcas.ler()
+        esg.executar(doc, "Marcas dos esgotos", marcas.escrever)
+        marcas.resumo()
+        esg.validar(tubos, caixas)
         if caixas:
             acumular_caixas(caixas)
         montante = esg.aparelhos_a_montante(
@@ -206,8 +215,10 @@ def principal():
 
     contagem = {}
     for t in tubos:
-        k = esg.tipo_tubo(t) or "sem marcação"
+        k = esg.tipo_tubo(t) or "ramal individual"
         contagem[k] = contagem.get(k, 0) + 1
+
+    avisos[:0] = marcas.avisos
 
     print("Parâmetros preenchidos. Tubos: {}".format(", ".join(
         ["{} {}".format(k, contagem[k]) for k in sorted(contagem)])))

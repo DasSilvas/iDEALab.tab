@@ -222,11 +222,20 @@ Para anular um script, usar Ctrl+Z no Revit.
 | Botão | O que faz | Altera |
 |---|---|---|
 | **1-Traçado Esgotos** | A partir dos aparelhos e da caixa de ramal, propõe tubos de queda, caixas e coletores. Depois de confirmar, só marca com linhas ou cria-os | Linhas; caixas e tubos, se confirmado |
-| **2-Cálculo Esgotos** | Caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
+| **2-Cálculo Esgotos** | Marca a rede (caixas, coletores, tubos de queda e RNI) e calcula caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
 | **4-Apagar Rede** | Apaga o que o botão 1 criou, para voltar a traçar. Pode manter as caixas, os tubos de queda ou ambos | **Apaga elementos** |
 
 **Ordem: 1 → acabar o que ficar em linhas → 2.** Os DN já saem certos do botão 1; o 3 (e outra vez o 2) só é preciso se a rede for alterada à mão.
+
+**Rede modelada à mão: 2 → 3 → 2.** Não é preciso correr o botão 1. O 2 marca a rede pelas ligações, sem mexer na geometria:
+
+- Coletor: do conector de saída de uma caixa até à caixa seguinte, com o nome da primeira.
+- Tubo de queda: tubos a prumo com mais de 2 m e com aparelhos (ou já marcados), a parte de cima e o pé até à caixa. Pode ter desvios. Quem já tem marca TQ.nn fica com ela.
+- RNI: tubos que servem dois ou mais aparelhos, até ao tubo de queda ou à caixa. Se já estiverem numerados de seguida, ficam como estão.
+- Caixas: `Mark` de montante para jusante e as duas cotas. A caixa pública não é numerada.
+- Um tubo marcado que afinal só serve um aparelho é desmarcado, e a lista diz quais.
+- Avisa do que não chega a uma caixa, das caixas sem ligação à caixa de ramal e das prumadas sem aparelhos (ventilação).
 
 **Voltar a traçar: 4 → mover caixas ou tubos de queda, ou mudar a parede no link → 1**
 
@@ -270,7 +279,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Tudo o que chega a uma caixa (ramais, tubos de queda e coletores) entra pela metade de trás: nunca a menos de 90° da saída. Na última caixa, só é verificado se o tubo de saída já estiver modelado.
 - No tubo de queda, sanitas e águas de sabão entram a alturas diferentes ou com forquilha até 45° (art. 218.º).
 
-**Marcas e parâmetros que o script 1 preenche**
+**Marcas e parâmetros que os scripts 1 e 2 preenchem**
 
 | Elemento | `Mark` | `Troço` | Sim/Não | Outros |
 |---|---|---|---|---|

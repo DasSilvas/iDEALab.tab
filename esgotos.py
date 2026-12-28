@@ -236,8 +236,8 @@ def tipo_tubo(tubo):
     return ""
 
 
-def validar(tubos, caixas):
-    """Para antes de escrever se faltar alguma coisa no modelo."""
+def validar_parametros(tubos, caixas):
+    """Para antes de escrever se faltar algum parâmetro no modelo."""
     if not tubos:
         raise Exception(
             "Não há tubos com o tipo de sistema {}.".format(SISTEMA))
@@ -252,6 +252,11 @@ def validar(tubos, caixas):
     if faltam:
         raise Exception(
             "Parâmetros em falta: {}".format(", ".join(sorted(faltam))))
+
+
+def validar(tubos, caixas):
+    """Para antes de calcular se a rede não estiver marcada."""
+    validar_parametros(tubos, caixas)
     if not [t for t in tubos if tipo_tubo(t)]:
         raise Exception("Nenhum tubo marcado como Tubo de Queda, RNI "
                         "ou Colector.")
