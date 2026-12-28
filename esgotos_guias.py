@@ -23,9 +23,13 @@ def _planta(v):
 
 
 def _da_queda(e):
-    """Tubo de queda, mesmo que ainda não esteja marcado."""
+    """
+    Tubo de queda, mesmo que ainda não esteja marcado. Só com mais de 2 m:
+    as descidas dos aparelhos também são a prumo.
+    """
     return isinstance(e, Pipe) and (esg.tipo_tubo(e) == "TQ" or (
-        esg.tipo_tubo(e) == "" and esg.a_prumo(e)))
+        esg.tipo_tubo(e) == "" and esg.a_prumo(e)
+        and e.Location.Curve.Length * PE > 2.0))
 
 
 def _vizinhos(e):
