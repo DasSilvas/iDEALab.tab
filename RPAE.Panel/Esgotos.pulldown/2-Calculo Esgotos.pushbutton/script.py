@@ -85,6 +85,8 @@ def calcular(tubos, montante):
             for nome in ["Qcal", "Dcal", "Velocidade",
                          "Tensao Arrastamento", "h/d"]:
                 escrever(t, nome, 0)
+            if t.LookupParameter("Taxa Ocupacao") is not None:
+                escrever(t, "Taxa Ocupacao", 0)
             continue
 
         # Com o diâmetro interior atual do tubo, em mm

@@ -217,7 +217,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 ## Esgotos (menu `Esgotos`)
 
-> Os quatro botões já correram no Revit 2027, numa cópia de um modelo (moradia de dois pisos, 19 aparelhos). Falta experimentar noutros projetos: aí, começar por "Só marcar com linhas". Usar sempre uma cópia.
+> Os cinco botões já correram no Revit 2027, numa cópia de um modelo (moradia de dois pisos, 19 aparelhos). Falta experimentar noutros projetos: aí, começar por "Só marcar com linhas". Usar sempre uma cópia.
 
 | Botão | O que faz | Altera |
 |---|---|---|
@@ -225,8 +225,9 @@ Para anular um script, usar Ctrl+Z no Revit.
 | **2-Cálculo Esgotos** | Marca a rede (caixas, coletores, tubos de queda e RNI) e calcula caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
 | **4-Apagar Rede** | Apaga o que o botão 1 criou, para voltar a traçar. Pode manter as caixas, os tubos de queda ou ambos, e voltar a pôr as guias dos RNI | **Apaga elementos** |
+| **5-Relatório Esgotos** | Exporta para Excel os RNI, os tubos de queda e os coletores, com o que chega a cada um | Nada |
 
-**Ordem: 1 → acabar o que ficar em linhas → 2.** Os DN já saem certos do botão 1; o 3 (e outra vez o 2) só é preciso se a rede for alterada à mão.
+**Ordem: 1 → acabar o que ficar em linhas → 2 → 5.** Os DN já saem certos do botão 1; o 3 (e outra vez o 2) só é preciso se a rede for alterada à mão.
 
 **Rede modelada à mão: 2 → 3 → 2.** Não é preciso correr o botão 1. O 2 marca a rede pelas ligações, sem mexer na geometria:
 
@@ -236,6 +237,15 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Caixas: `Mark` de montante para jusante e as duas cotas. A caixa pública não é numerada.
 - Um tubo marcado que afinal só serve um aparelho é desmarcado, e a lista diz quais.
 - Avisa do que não chega a uma caixa, das caixas sem ligação à caixa de ramal e das prumadas sem aparelhos (ventilação).
+
+**Relatório em Excel (botão 5)**
+
+- Só exporta o que o botão 2 preencheu, sem voltar a calcular. Se a rede tiver mudado ou faltar o cálculo, pára e pede o botão 2.
+- Uma folha por tipo: RNI, tubos de queda e coletores. Caudais em l/min.
+- Cada elemento mostra os afluentes, com o compartimento e o caudal. Cada aparelho e cada elemento aparece uma só vez, onde entra primeiro: a retrete aparece no RNI, e o RNI no tubo de queda.
+- Os valores são os do tubo com mais caudal do elemento, sem contar as descidas a 45°.
+- Grava `Calculo_Esgotos.xlsx` em `03-DISCIPLINE_FOLDERS\PH-Aguas e Esgotos\DR - Esgoto Doméstico`. Se a pasta não existir, pergunta onde.
+- Avisa se os afluentes não somarem o Qacumulado e se houver aparelhos por ligar.
 
 **Escolher por onde passa um RNI: desenhar uma guia → 1**
 
@@ -326,7 +336,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas. As guias de RNI não se aplicam aqui.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** relatório de cálculo em Excel (folhas RNI, tubos de queda e coletores), criar o parâmetro `Taxa Ocupacao` nos tubos, bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
+**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
