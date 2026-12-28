@@ -10,6 +10,8 @@ __author__ = "Joao Ferreira, OE nº 86233"
 # e o que foi colocado à mão.
 #
 # Um tubo de queda mantido fica só com a prumada, inteira e com a marca.
+# As guias dos RNI (o que foi desenhado à mão e o botão 1 trocou pelo RNI
+# certo) podem voltar, para as mover e traçar outra vez.
 # ============================================================
 
 import os
@@ -26,12 +28,15 @@ from Autodesk.Revit.DB.Plumbing import Pipe
 
 import esgotos as esg
 import esgotos_criar as criador
+import esgotos_guias as guias
 
 ESTILO = "ESG_Tracado"
 PE = esg.PE
 
 # Pelo MCP: MANTER = "nada", "caixas", "quedas" ou "ambos", em vez da janela
 MANTER = globals().get("MANTER")
+# GUIAS = False para não repor as guias dos RNI
+GUIAS = globals().get("GUIAS")
 
 doc = __revit__.ActiveUIDocument.Document
 
@@ -86,7 +91,7 @@ def prumadas(tubos_marcados):
     return r
 
 
-def apagar(d, manter):
+def apagar(d, manter, repor):
 
     rede = criador.Rede(doc)
     ficam = [q for q in prumadas(d["tubos"])
@@ -117,6 +122,9 @@ def apagar(d, manter):
         criador.por(t, "Tubo de Queda", 1)
         if q["minha"]:
             esg.marcar_criado(t)
+
+    for g in repor:
+        guias.repor(doc, g)
 
     return len(ficam)
 
@@ -159,12 +167,31 @@ def principal():
         print("Cancelado: o modelo não foi alterado.")
         return
 
+    repor = guias.guardadas(d["tubos"])
+
+    if repor and GUIAS is None and MANTER is None:
+        from pyrevit import forms
+        sim = "Voltar a pôr as guias"
+        escolha = forms.alert(
+            "Há {} RNI feitos a partir de uma guia tua.".format(len(repor)),
+            sub_msg="As guias voltam ao sítio onde as desenhaste, para as "
+            "mudares e correres o botão 1 outra vez.",
+            title=__title__, options=[sim, "Apagar também", "Cancelar"])
+        if escolha not in (sim, "Apagar também"):
+            print("Cancelado: o modelo não foi alterado.")
+            return
+        repor = repor if escolha == sim else []
+    elif GUIAS is False:
+        repor = []
+
     n = esg.executar(doc, "Apagar Rede de Esgotos",
-                     lambda: apagar(d, manter))
+                     lambda: apagar(d, manter, repor))
 
     print("Apagado. Ficaram {} caixas criadas pelo botão 1 e {} tubos de "
           "queda.".format(len(d["caixas"]) if manter in ("caixas", "ambos")
                           else 0, n))
+    if repor:
+        print("Guias de RNI repostas: {}.".format(len(repor)))
     print("Mover o que for preciso e correr o botão 1.")
 
 

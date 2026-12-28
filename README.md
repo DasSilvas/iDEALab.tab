@@ -224,7 +224,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 | **1-Traçado Esgotos** | A partir dos aparelhos e da caixa de ramal, propõe tubos de queda, caixas e coletores. Depois de confirmar, só marca com linhas ou cria-os | Linhas; caixas e tubos, se confirmado |
 | **2-Cálculo Esgotos** | Marca a rede (caixas, coletores, tubos de queda e RNI) e calcula caudal das caixas, `Qcal`, `Dcal`, `Velocidade`, `Tensao Arrastamento` e `h/d` | Parâmetros |
 | **3-Diâmetros Esgotos** | Muda tubos, acessórios e o `Diâmetro` das caixas | **Geometria do modelo** |
-| **4-Apagar Rede** | Apaga o que o botão 1 criou, para voltar a traçar. Pode manter as caixas, os tubos de queda ou ambos | **Apaga elementos** |
+| **4-Apagar Rede** | Apaga o que o botão 1 criou, para voltar a traçar. Pode manter as caixas, os tubos de queda ou ambos, e voltar a pôr as guias dos RNI | **Apaga elementos** |
 
 **Ordem: 1 → acabar o que ficar em linhas → 2.** Os DN já saem certos do botão 1; o 3 (e outra vez o 2) só é preciso se a rede for alterada à mão.
 
@@ -236,6 +236,17 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Caixas: `Mark` de montante para jusante e as duas cotas. A caixa pública não é numerada.
 - Um tubo marcado que afinal só serve um aparelho é desmarcado, e a lista diz quais.
 - Avisa do que não chega a uma caixa, das caixas sem ligação à caixa de ramal e das prumadas sem aparelhos (ventilação).
+
+**Escolher por onde passa um RNI: desenhar uma guia → 1**
+
+- A guia são tubos simples, sistema `Sanitary`, com `RNI` ligado e sem aparelhos ligados. A direito, sem inclinação nem DN certos. Nos de sanitas, ligar também `Aguas Negras` (Sim/Não nos tubos); desligado é de águas de sabão.
+- Uma só linha por guia, sem os ramais dos aparelhos, com cantos de 45° ou 90°. Desenha-se perto da cota do piso que serve. A ponta a jusante fica a menos de 3 m do tubo de queda.
+- O botão 1 junta-lhe os aparelhos do mesmo tipo e do mesmo piso, por ligar, a menos de 3 m, e troca a guia pelo RNI certo: DN, 2%, altura, forquilhas a 45°, bocas de limpeza e ligação ao tubo de queda.
+- Se a guia correr por dentro de paredes, tenta primeiro a parede, com as mesmas regras; senão vai por baixo da laje, por esse percurso.
+- O ramal começa no aparelho mais a montante: a guia é encurtada ou prolongada até ele. O último troço pode deslocar-se até 30 cm, para acertar no eixo do tubo de queda.
+- Se a guia não servir, fica no modelo, os aparelhos dela ficam por ligar e a lista diz porquê.
+- Um RNI com aparelhos ligados é rede feita: o botão 1 não lhe toca.
+- Para mudar o percurso: botão 4, "Voltar a pôr as guias", mover a guia e correr o 1.
 
 **Voltar a traçar: 4 → mover caixas ou tubos de queda, ou mudar a parede no link → 1**
 
@@ -286,7 +297,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 | Caixa | ED.01 | - | - | `Cota de Topo da Caixa`, `Cota de Fundo da Caixa` |
 | Tubo que sai da caixa | - | ED.01 | `Colector` | Tipo PVC, sistema Sanitary |
 | Tubo de queda, toda a prumada e o pé até à caixa | - | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
-| Ramal não individual, a partir da primeira junção | - | RNI.01 | `RNI` | Tipo PVC, sistema Sanitary |
+| Ramal não individual, a partir da primeira junção | - | RNI.01 | `RNI`; nos de sanitas, `Aguas Negras`, se existir | Tipo PVC, sistema Sanitary |
 
 - As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
 - Um tubo de queda que já tenha TQ.nn no `Troço` fica com ele. Se só o tiver no `Mark`, passa para o `Troço` e o `Mark` fica vazio, para não repetir a informação.
@@ -312,7 +323,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Depois de mover ou apagar caixas numa rede já criada: botão 4 a manter as caixas, e só depois o botão 1.
 - Sem toposolid, a tampa das caixas novas fica 0,02 m abaixo do piso 0.
 - Coletores: nascem com o DN calculado, no mínimo 125.
-- Piso térreo: cada aparelho vai a direito até à caixa, sem curvas.
+- Piso térreo: cada aparelho vai a direito até à caixa, sem curvas. As guias de RNI não se aplicam aqui.
 - Não vê sapatas, vigas, nem redes existentes.
 
 **Ainda não faz:** relatório de cálculo em Excel (folhas RNI, tubos de queda e coletores), criar o parâmetro `Taxa Ocupacao` nos tubos, bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.

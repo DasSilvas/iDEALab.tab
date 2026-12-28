@@ -559,13 +559,24 @@ def _esquema():
     return ES, esquema
 
 
-def marcar_criado(e):
-    """Marca invisível: foi o botão 1 que criou este elemento."""
+def marcar_criado(e, guia=""):
+    """
+    Marca invisível: foi o botão 1 que criou este elemento. guia: o texto
+    da guia que lhe deu origem, para o botão 4 a repor.
+    """
     from System import String
     ES, esquema = _esquema()
     dados = ES.Entity(esquema)
-    dados.Set[String]("Origem", "1-Tracado")
+    dados.Set[String]("Origem", "1-Tracado" + ("|" + guia if guia else ""))
     e.SetEntity(dados)
+
+
+def origem(e):
+    """O que marcar_criado escreveu; "" se não foi o botão 1."""
+    from System import String
+    ES, esquema = _esquema()
+    dados = e.GetEntity(esquema)
+    return dados.Get[String]("Origem") if dados.IsValid() else ""
 
 
 def criados(doc):

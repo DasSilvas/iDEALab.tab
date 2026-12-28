@@ -12,8 +12,10 @@ __author__ = "Joao Ferreira, OE nº 86233"
 # Cria: caixas, tubos de queda e coletores, com
 #   caixas ........... Mark ED.01, cotas de topo e de fundo
 #   coletores ........ Troço ED.01 (da caixa de onde saem), Colector
-#   tubos de queda ... Mark e Troço TQ.01, Tubo de Queda, até à caixa
+#   tubos de queda ... Troço TQ.01, Tubo de Queda, até à caixa
 #   ramais ........... Troço RNI.01 e RNI nos não individuais
+# Tubos com RNI ligado e sem aparelhos são guias: dizem por onde passa o
+# RNI. O script troca-os pelo certo (Aguas Negras ligado: de sanitas).
 # Um ramal que o Revit não consiga montar fica em linhas, com aviso.
 # "Caixa Publica" é a da rua: só recebe o tubo da caixa de ramal.
 # ============================================================
@@ -36,8 +38,10 @@ from Autodesk.Revit.DB.Structure import StructuralType
 import esgotos as esg
 import esgotos_arq as arq
 import esgotos_criar as criador
+import esgotos_guias as guias
 import rpae
 import rpae_esgotos as regras
+import rpae_guias
 import rpae_proposta as proposta
 
 ESTILO = "ESG_Tracado"       # linhas apagadas e refeitas a cada execução
@@ -234,27 +238,32 @@ def q_calculo(lista):
         sum([a["q"] for a in lista]), len(lista), len(sim), sum(sim))
 
 
-def ramais_pela_parede(casa, piso, cota, quedas):
+def ramais_pela_parede(casa, piso, cota, quedas, ids=None, antes=(),
+                       servem=None):
 
     """
     Lavatórios, máquinas e lava-louças que chegam ao tubo de queda por
     dentro das paredes do próprio piso. Tira do piso os que conseguir.
     Devolve os ramais e os motivos dos que não conseguiu.
+    ids: só estes aparelhos; antes: ramais que já vão por paredes
+    servem: função que escolhe as paredes, para seguir uma guia
     """
 
     feitos, motivos = [], []
     redes = {}
+    permitidas = casa.paredes_a_cota(cota + 1.0)
+    if servem:
+        permitidas = servem(permitidas)
 
     def paredes(z):
         k = round(z, 1)
         if k not in redes:
-            redes[k] = proposta.Paredes(
-                casa.paredes_a_cota(cota + 1.0), casa.vaos_z, z)
+            redes[k] = proposta.Paredes(permitidas, casa.vaos_z, z)
         return redes[k]
 
     candidatos = {}
 
-    for i in sorted(piso):
+    for i in sorted(piso if ids is None else ids):
 
         a = piso[i]
         nome = esg.nome_completo(a["e"]).lower()
@@ -298,7 +307,7 @@ def ramais_pela_parede(casa, piso, cota, quedas):
             and proposta.ao_longo(linha, candidatos[i]["eixo"]) is not None]
         dn_tq = quedas[destino]["dn"]
         solucao = None
-        ocupada = [x for x in feitos if partilham(linha, x["linha"])
+        ocupada = [x for x in list(antes) + feitos if partilham(linha, x["linha"])
                    or partilham(x["linha"], linha)]
 
         if ocupada:
@@ -385,20 +394,26 @@ def ramais_pela_parede(casa, piso, cota, quedas):
     return feitos, motivos
 
 
-def sanitas_pela_parede(casa, piso, cota, quedas, feitos):
+def sanitas_pela_parede(casa, piso, cota, quedas, feitos, ids=None,
+                        servem=None):
 
     """
     O mesmo para as sanitas de cada compartimento: vão todas pela parede ou
     nenhuma. Tira do piso as que conseguir; feitos são os outros ramais
     que já vão pela parede. Devolve os ramais e os motivos.
+    Com servem, as sanitas (ids) são as de uma guia e vão num só ramal.
     """
 
     novos, motivos, grupos = [], [], {}
 
-    for i in sorted(piso):
+    for i in sorted(piso if ids is None else ids):
         if piso[i]["sanita"]:
-            grupos.setdefault((piso[i]["destino"], piso[i]["sala"]),
-                              []).append(i)
+            grupos.setdefault((piso[i]["destino"], None if servem else
+                               piso[i]["sala"]), []).append(i)
+
+    permitidas = casa.paredes_a_cota(cota + 1.0)
+    if servem:
+        permitidas = servem(permitidas)
 
     for destino, sala in sorted(grupos, key=str):
 
@@ -411,8 +426,7 @@ def sanitas_pela_parede(casa, piso, cota, quedas, feitos):
         x, porque = None, "saída vertical"
 
         if not [a for a in seus.values() if not a["toco"]]:
-            rede = proposta.Paredes(
-                casa.paredes_a_cota(cota + 1.0), casa.vaos_z, zc)
+            rede = proposta.Paredes(permitidas, casa.vaos_z, zc)
             x, porque = proposta.sanitas_na_parede(rede, dict([
                 (i, {"boca": a["boca"], "sentido": a["sentido"],
                      "zc": a["zc"], "dn": dn_individual(a)})
@@ -454,6 +468,206 @@ def sanitas_pela_parede(casa, piso, cota, quedas, feitos):
             piso.pop(i)
 
     return novos, motivos
+
+
+def falta_ate_queda(dn_tq, dn):
+
+    """Da última junção de um ramal comum até ao tubo de queda (m)."""
+
+    return regras.entrada_45(dn_tq, dn) + (
+        regras.CURVA_45.get(dn, 110) + 80) / 1000.0
+
+
+def ler_guias(cima, piso0, cotas_cima, quedas):
+
+    """
+    Para cada guia, o tubo de queda e os aparelhos que lhe ligam. Quem é de
+    uma guia fica com "guia". Devolve (guias, avisos graves).
+    """
+
+    if "guias" not in lido:
+        lido["guias"] = guias.ler(doc)
+    lidas, problemas = lido["guias"][0], list(lido["guias"][1])
+    boas = []
+
+    for g in lidas:
+        g = dict(g)
+        g["nome"] = "guia de RNI (id {})".format(g["id"])
+        g["ids"] = []
+        if not g["trocos"]:
+            problemas.append("{}: {}".format(g["nome"], g["erro"]))
+            continue
+        g["cota"] = min([piso0] + cotas_cima, key=lambda c: abs(c - g["z"]))
+        if g["cota"] not in cotas_cima:
+            problemas.append("{}: está no piso térreo, onde cada aparelho vai "
+                             "direto à caixa. Ignorada".format(g["nome"]))
+            continue
+        boas.append(g)
+
+    def dist(a, g):
+        return min([rpae_guias.dist_linha(a["ponto"], t)
+                    for t in g["trocos"]])
+
+    # Cada aparelho por ligar vai para a guia do seu tipo mais próxima. Com
+    # uma guia errada também: fica por ligar até ela estar certa
+    for i in sorted(cima):
+        a = cima[i]
+        a["guia"] = None
+        if a["conector"].IsConnected:
+            continue
+        perto = [(dist(a, g), n) for n, g in enumerate(boas)
+                 if g["cota"] == a["cota"]
+                 and g["negras"] in (a["sanita"], None)]
+        if perto and min(perto)[0] <= rpae_guias.LONGE:
+            boas[min(perto)[1]]["ids"].append(i)
+
+    prontas = []
+
+    for g in boas:
+        if not g["ids"] and g["erro"]:
+            problemas.append("{}: {}".format(g["nome"], g["erro"]))
+            continue
+        if not g["ids"]:
+            outros = [a for a in cima.values() if a["cota"] == g["cota"]
+                      and not a["conector"].IsConnected
+                      and a["sanita"] != g["negras"]
+                      and dist(a, g) <= rpae_guias.LONGE]
+            texto = "{}: não há {} por ligar a menos de {:.0f} m".format(
+                g["nome"], "sanitas" if g["negras"] else "águas de sabão",
+                rpae_guias.LONGE)
+            if outros:
+                texto += ". Há {}: confirmar o parâmetro {}".format(
+                    "águas de sabão" if g["negras"] else "sanitas",
+                    guias.PARAM_NEGRAS)
+            problemas.append(texto)
+            continue
+        prontas.append(g)
+        for i in g["ids"]:
+            cima[i]["guia"] = g
+        if g["erro"]:
+            continue
+        # Jusante é a ponta mais perto de um tubo de queda
+        longe, i, virar = min([(regras.distancia(
+            g["linha"][v], quedas[i]["ponto"]), i, v == 0)
+            for i in quedas for v in (0, -1)])
+        if virar:
+            g["linha"] = g["linha"][::-1]
+        g["destino"] = i
+        for k in g["ids"]:
+            cima[k]["destino"] = i
+        if longe > rpae_guias.LONGE:
+            g["erro"] = ("a ponta fica a {:.2f} m do tubo de queda mais "
+                         "próximo. Levá-la até {:.0f} m dele".format(
+                             longe, rpae_guias.LONGE))
+
+    return prontas, problemas
+
+
+def seguir_guias(piso, cota, quedas, prontas):
+
+    """
+    Os ramais suspensos das guias deste piso, para os aparelhos que não
+    foram pela parede. Tira-os do piso. Devolve (ramais, linhas em planta).
+    """
+
+    r, linhas = [], []
+
+    for g in sorted(prontas, key=lambda g: (bool(g["negras"]),
+                                            str(g["id"]))):
+        ids = [i for i in g["ids"] if i in piso]
+        if g["cota"] != cota or not ids:
+            continue
+        seus = dict([(i, piso.pop(i)) for i in ids])
+        if g["erro"]:
+            continue
+        q = quedas[g["destino"]]
+        regras.RETO_MIN[0] = 0.17 if g["negras"] else 0.12
+        try:
+            x = rpae_guias.ramal(
+                dict([(i, seus[i]["ponto"]) for i in ids]), g["ate"],
+                linhas, falta_ate_queda(q["dn"], dn_comum(seus.values()))
+                + 0.01)
+        except rpae_guias.GuiaInvalida as e:
+            g["erro"] = str(e)
+            continue
+        linhas += [t["linha"] for t in x["trocos"]]
+        linhas += list(x["individuais"].values())
+        r.append({"grupo": {"ids": ids, "sanitas": g["negras"],
+                            "destino": g["destino"]},
+                  "r": x, "cota": cota, "guia": g})
+
+    return r, linhas
+
+
+def preparar_guia(casa, g, cima, quedas):
+
+    """
+    Leva a guia até ao tubo de queda e diz por que paredes corre
+    (g["servem"], ou None se não for por dentro delas).
+    """
+
+    g["servem"] = None
+    if g["erro"]:
+        return
+    q = quedas[g["destino"]]
+    seus = [cima[i] for i in g["ids"]]
+    dn = dn_comum(seus)
+    reto = regras.entrada_45(q["dn"], dn) + 0.02
+    curva = regras.CURVA_45.get(dn, 110) / 1000.0
+    try:
+        g["ate"] = rpae_guias.endireitar(rpae_guias.ate_queda(
+            g["linha"], q["ponto"], reto + 2 * curva,
+            reto + curva + regras.CURVA_90.get(dn, 160) / 1000.0))
+    except rpae_guias.GuiaInvalida as e:
+        g["erro"] = str(e)
+        return
+
+    todas = casa.paredes_a_cota(g["cota"] + 1.0)
+    minhas = rpae_guias.nas_paredes(g["ate"], todas)
+    if not minhas:
+        return
+    # E as que levam cada aparelho até à guia
+    rede = proposta.Paredes(todas, [], 0)
+    for a in seus:
+        x = rede.atras(a["boca"], a["sentido"]) if a["toco"] else None
+        if x:
+            minhas.append(rede.paredes[x[1]])
+    g["servem"] = lambda paredes: [w for w in paredes if w in minhas]
+
+
+def cruzamentos_das_guias(ramais, cima, dn_de):
+
+    """Ramais que passam à mesma altura de um que segue uma guia."""
+
+    r = []
+
+    def linhas(x):
+        fim = x["fim"]
+        return [(a[:2] + (x["z"] + regras.INCLINACAO * regras.distancia(
+            a, fim),), b[:2] + (x["z"] + regras.INCLINACAO
+                                * regras.distancia(b, fim),))
+                for a, b in linhas_do_ramal(x)]
+
+    for n, x in enumerate(ramais):
+        for y in ramais[n + 1:]:
+            if x["cota"] != y["cota"] or not (x.get("guia")
+                                              or y.get("guia")):
+                continue
+            preciso = (dn_de(x) + dn_de(y)) / 2000.0 + 0.02
+            for dz in rpae_guias.cruzamentos(linhas(x), linhas(y)):
+                if dz < preciso:
+                    r.append("{} e {} cruzam-se com {:.0f} cm entre eixos e "
+                             "precisam de {:.0f}: mudar uma das guias".format(
+                                 nome_ramal(x, cima), nome_ramal(y, cima),
+                                 dz * 100, preciso * 100))
+                    break
+    return r
+
+
+def nome_ramal(x, cima):
+
+    i = x["grupo"]["ids"][0]
+    return x["marca"] or "{} (id {})".format(cima[i]["nome"], i)
 
 
 def propor(altura_nova=None):
@@ -539,10 +753,14 @@ def propor(altura_nova=None):
         for a in cima.values():
             a["destino"] = min(quedas, key=lambda i: regras.distancia(
                 a["ponto"], quedas[i]["ponto"]))
+    prontas, problemas = ler_guias(cima, piso0, cotas_cima, quedas) \
+        if quedas else ([], [])
     for i in quedas:
         q = quedas[i]
         q["dn"] = dn_queda([a for a in cima.values() if a["destino"] == i])
         q["limite"] = regras.DIST_TQ_CAIXA * q["dn"] / 1000.0
+    for g in prontas:
+        preparar_guia(casa, g, cima, quedas)
     # Percurso possível com a altura da caixa de ramal, para os ramais
     # ainda passarem por baixo da laje
     alcance = ((piso0 - LAJE - DN_COLETOR / 1000.0 - proposta.SOB_LAJE
@@ -607,17 +825,32 @@ def propor(altura_nova=None):
         for cota in cotas_cima:
             piso = dict([(i, cima[i]) for i in cima
                          if cima[i]["cota"] == cota])
-            novos, porque = ramais_pela_parede(casa, piso, cota, quedas)
-            parede += novos
-            motivos += porque
-            # As sanitas ainda contam para os outros passarem por cima
-            for x in novos:
-                for i in x["grupo"]["ids"]:
-                    piso.pop(i)
-            novos, porque = sanitas_pela_parede(
-                casa, piso, cota, quedas, novos)
-            parede += novos
-            sanitas += porque
+            # Primeiro as guias. As sanitas ficam no fim, por contarem para
+            # os outros lhes passarem por cima
+            minhas = [g for g in prontas if g["cota"] == cota]
+            livres = [i for i in piso if not piso[i]["guia"]]
+            deste = []
+            for sanitas_ in (False, True):
+                for g in minhas + [None]:
+                    if g and (g["negras"] != sanitas_ or not g["servem"]):
+                        continue
+                    ids = g["ids"] if g else livres
+                    servem = g["servem"] if g else None
+                    if sanitas_:
+                        novos, porque = sanitas_pela_parede(
+                            casa, piso, cota, quedas, deste, ids, servem)
+                        sanitas += porque
+                    else:
+                        novos, porque = ramais_pela_parede(
+                            casa, piso, cota, quedas, ids, deste, servem)
+                        motivos += porque
+                    for x in novos:
+                        x["guia"] = g
+                        for i in x["grupo"]["ids"]:
+                            piso.pop(i, None)
+                    deste += novos
+                    livres = [i for i in livres if i in piso]
+            parede += deste
             # Os ramais passam no teto do piso de baixo: contam os
             # compartimentos e as paredes desse piso
             abaixo = [c for c in [piso0] + cotas_cima if c < cota - 0.5]
@@ -627,7 +860,10 @@ def propor(altura_nova=None):
                 casa.paredes_da_casa(casa.no_piso(abaixo), abaixo)[0],
                 lambda p: bool([1 for pol in pols
                                 if proposta.dentro(p, pol)]))
-            for g, r in regras.tracar_piso(piso, alvos) if piso else []:
+            novos, linhas = seguir_guias(piso, cota, quedas, minhas)
+            ramais += novos
+            for g, r in regras.tracar_piso(piso, alvos, linhas) \
+                    if piso else []:
                 ramais.append({"grupo": g, "r": r, "cota": cota})
 
     n = 0
@@ -653,7 +889,19 @@ def propor(altura_nova=None):
             n += 1
             x["marca"] = proposta.marca("RNI", n)
 
-    return {"todos": todos, "baixo": baixo, "cima": cima, "piso0": piso0,
+    for g in prontas:
+        if g["erro"]:
+            problemas.append("{}: {}. Fica como está, com {} por ligar".format(
+                g["nome"], g["erro"], ", ".join(
+                    ["{} (id {})".format(cima[i]["nome"], i)
+                     for i in g["ids"]])))
+    for x in ramais:
+        x["fim"] = quedas[x["grupo"]["destino"]]["ponto"]
+    problemas += cruzamentos_das_guias(ramais, cima, lambda x: dn_comum(
+        [cima[i] for i in x["grupo"]["ids"]]))
+
+    return {"guias": prontas, "problemas": problemas,
+            "todos": todos, "baixo": baixo, "cima": cima, "piso0": piso0,
             "elementos": elementos, "final": final, "pontos": pontos,
             "tampas": tampas, "pai": pai, "saidas": saidas, "cotas": cotas,
             "numeros": numeros, "marca": marca,
@@ -791,7 +1039,7 @@ def escrever(d):
 
     marca, cotas, pontos = d["marca"], d["cotas"], d["pontos"]
     d["dns"] = dn_coletores(d)
-    del graves[:]
+    graves[:] = d["problemas"]
     coletores_soltos(d)
 
     print("CAIXAS, de montante para jusante")
@@ -918,11 +1166,12 @@ def escrever(d):
 
     for x in d["parede"]:
         g = x["grupo"]
-        print("{} | {} | {} | DN{} | {:.0f}% | {:.2f} m | {}".format(
+        print("{} | {} | {} | DN{} | {:.0f}% | {:.2f} m | {}{}".format(
             x["marca"] or "individual", d["quedas"][g["destino"]]["marca"],
             "sanitas" if g["sanitas"] else "águas de sabão", x["dn"], x["inc"] * 100, regras.comprimento(x["linha"]),
             ", ".join(["{} (id {})".format(d["cima"][i]["nome"], i)
-                       for i in g["ids"]])))
+                       for i in g["ids"]]),
+            " | segue a guia" if x.get("guia") else ""))
 
     if not d["parede"]:
         print("nenhum")
@@ -949,11 +1198,12 @@ def escrever(d):
         seus = [d["cima"][i] for i in g["ids"]]
         dns = [dn_comum(seus)] if x["marca"] else [
             dn_individual(a) for a in seus]
-        print("{} | {} | {} | DN{} | {}".format(
+        print("{} | {} | {} | DN{} | {}{}".format(
             x["marca"] or "individual", d["quedas"][g["destino"]]["marca"],
             "sanitas" if g["sanitas"] else "águas de sabão", max(dns),
             ", ".join(["{} (id {})".format(d["cima"][i]["nome"], i)
-                       for i in g["ids"]])))
+                       for i in g["ids"]]),
+            " | segue a guia" if x.get("guia") else ""))
         if x["r"]["conflitos"]:
             avisos.append("{}: cruza outro ramal em planta, confirmar as "
                           "alturas em 3D".format(
@@ -1674,7 +1924,7 @@ def montar(rede, saida, toda, dn, dn_chefe, sitios, alto, inicio, bocas):
             max([arco(linha, p)[0] for p in sitios]), tampoes)
 
 
-def marcar_rni(tubos, linha, primeira, tampoes, marca):
+def marcar_rni(tubos, linha, primeira, tampoes, marca, negras):
 
     for t in tubos:
         c = [criador.ponto(k.Origin) for k in esg.conectores(t)]
@@ -1687,6 +1937,8 @@ def marcar_rni(tubos, linha, primeira, tampoes, marca):
         if m < primeira and dist < 0.15:
             por(t, "Troço", marca)
             por(t, "RNI", 1)
+            if negras and t.LookupParameter(guias.PARAM_NEGRAS):
+                por(t, guias.PARAM_NEGRAS, 1)
 
 
 def remarcar_rni(aparelhos, marca):
@@ -1745,7 +1997,8 @@ def criar_parede(d, rede, x, bocas):
         tubos = rede.entroncar(tubos, outros[i][-1], t[-1])
 
     if outros:
-        marcar_rni(tubos, linha, primeira, tampoes, x["marca"])
+        marcar_rni(tubos, linha, primeira, tampoes, x["marca"],
+                   x["grupo"]["sanitas"])
 
     marcar_tq(q["tubos"], q["marca"])
     return len(tampoes)
@@ -1803,8 +2056,7 @@ def criar_ramal(d, rede, x, bocas):
 
         if outros:
             ultima = min(entradas.values())
-            falta = regras.entrada_45(q["dn"], dn_rni) + (
-                regras.CURVA_45.get(dn_rni, 110) + 80) / 1000.0
+            falta = falta_ate_queda(q["dn"], dn_rni)
             if ultima < falta:
                 raise Exception(
                     "a última junção fica a {:.2f} m do tubo de queda e "
@@ -1829,7 +2081,8 @@ def criar_ramal(d, rede, x, bocas):
             feitos.add(i)
 
         if outros:
-            marcar_rni(comum, linha3, primeira, tampoes, x["marca"])
+            marcar_rni(comum, linha3, primeira, tampoes, x["marca"],
+                       x["grupo"]["sanitas"])
 
     # Quem entra direto no tubo de queda
     for i in ids:
@@ -1873,6 +2126,10 @@ def criar(d):
     com_saida = set([c for c in caixas
                      if esg.ligacoes_caixa(doc, caixas[c])[0]])
 
+    de_guia = {}
+    for g in d["guias"]:
+        if not g["erro"]:
+            guias.soltar(doc, g)
     criar_caixas(d, caixas, com_saida)
     criar_coletores(d, rede, caixas, com_saida)
     criar_quedas(d, rede, caixas)
@@ -1885,6 +2142,8 @@ def criar(d):
              for i in x["grupo"]["ids"]]))
         q = d["quedas"][x["grupo"]["destino"]]
         antes = list(q["tubos"])
+        guia = x.get("guia")
+        ja_ha = tubos_e_caixas() if guia else None
         pela_parede = "linha" in x
         linhas = linhas_da_parede(d, x) if pela_parede \
             else linhas_do_ramal(x)
@@ -1904,12 +2163,27 @@ def criar(d):
             if bocas:
                 porque = d_falhas.pop()[1]
 
+        if guia and feito:
+            for i in tubos_e_caixas() - ja_ha:
+                de_guia[i] = guias.em_texto(guia)
+        elif guia:
+            guia["erro"] = "não foi montada"
+
         # None: o ramal já estava no modelo
         if x["marca"] and feito and feito[0] is not None:
             texto = "{}: {} boca(s) de limpeza".format(x["marca"], feito[0])
             if bocas < 2:
                 texto += ". Não couberam todas ({}): ver à mão".format(porque)
             d_bocas.append(texto)
+
+    # A guia só sai se tudo o que dependia dela ficou montado
+    for g in d["guias"]:
+        if not g["erro"]:
+            guias.apagar(doc, g)
+            d_bocas.append("{}: trocada pelo RNI certo".format(g["nome"]))
+        elif g["erro"] == "não foi montada":
+            d_bocas.append("{}: ficou no modelo, porque nem tudo se "
+                           "montou".format(g["nome"]))
 
     doc.Regenerate()
 
@@ -1921,7 +2195,7 @@ def criar(d):
                 d["marca"][c], n))
 
     for i in tubos_e_caixas() - antes_disto:
-        esg.marcar_criado(doc.GetElement(i))
+        esg.marcar_criado(doc.GetElement(i), de_guia.get(i, ""))
 
     apagar_marcas()
     if d_falhas:
