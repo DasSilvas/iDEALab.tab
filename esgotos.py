@@ -471,6 +471,25 @@ def marca_de(e):
         BuiltInParameter.ALL_MODEL_MARK).AsString() or ""
 
 
+def nome_queda(tubos):
+    """
+    TQ.nn de um tubo de queda: o Troço ou, se faltar, o Mark, onde se
+    escrevia antes. "" se não tiver nenhum.
+    """
+    for m in [troco(t) for t in tubos] + [marca_de(t) for t in tubos]:
+        if m.startswith("TQ.") and m[3:].isdigit():
+            return m
+    return ""
+
+
+def limpar_mark(tubo):
+    """O nome está no Troço: tira o TQ.nn repetido do Mark."""
+    if marca_de(tubo).startswith("TQ."):
+        tubo.get_Parameter(BuiltInParameter.ALL_MODEL_MARK).Set("")
+        return True
+    return False
+
+
 def meia_largura(caixa):
     """Metade da largura e do comprimento em planta (x, y), em metros."""
     bb = caixa.get_BoundingBox(None)

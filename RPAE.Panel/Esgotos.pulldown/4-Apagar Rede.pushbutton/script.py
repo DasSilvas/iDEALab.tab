@@ -79,7 +79,7 @@ def prumadas(tubos_marcados):
             r.append(x)
         x["z0"], x["z1"] = min(z + [x["z0"]]), max(z + [x["z1"]])
         x["dn"] = max(x["dn"], t.Diameter)
-        x["marca"] = x["marca"] or esg.troco(t)
+        x["marca"] = x["marca"] or esg.nome_queda([t])
         x["tubos"].append(t.Id)
         x["minha"] = x["minha"] and t.Id in ids
 
@@ -113,7 +113,6 @@ def apagar(d, manter):
         p = [(q["p"].X * PE, q["p"].Y * PE, z * PE)
              for z in (q["z1"], q["z0"])]
         t = rede.tubo(p[0], p[1], int(round(q["dn"] * 304.8)))
-        criador.por_marca(t, q["marca"])
         criador.por(t, "Troço", q["marca"])
         criador.por(t, "Tubo de Queda", 1)
         if q["minha"]:

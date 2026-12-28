@@ -137,10 +137,8 @@ def ler_quedas(tubos):
                        if regras.distancia(p, q) < 0.10],
                       key=lambda t: min([c.Origin.Z
                                          for c in esg.conectores(t)]))
-        marcas = [m for m in [t.get_Parameter(
-            BuiltInParameter.ALL_MODEL_MARK).AsString() for t in meus] if m]
         r[str(meus[0].Id)] = {"ponto": p, "tubos": meus,
-                              "marca": marcas[0] if marcas else ""}
+                              "marca": esg.nome_queda(meus)}
 
     return r
 
@@ -1353,9 +1351,9 @@ def criar_coletores(d, rede, caixas, com_saida):
 def marcar_tq(tubos, marca):
 
     for t in tubos:
-        por_marca(t, marca)
         por(t, "Troço", marca)
         por(t, "Tubo de Queda", 1)
+        esg.limpar_mark(t)
 
 
 def criar_quedas(d, rede, caixas):

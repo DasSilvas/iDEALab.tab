@@ -254,10 +254,7 @@ class Marcas(object):
                         d["todos"].append(t)
             for t in d["todos"]:
                 self.tq[t.Id] = None
-            nomes = [m for m in [esg.marca_de(t) for t in d["todos"]]
-                     + [esg.troco(t) for t in d["todos"]]
-                     if _marca_valida(m, "TQ")]
-            d["marca"] = nomes[0] if nomes else ""
+            d["marca"] = esg.nome_queda(d["todos"])
             d["caixa"] = self.entra[d["raiz"]]
 
         def ordem(n):
@@ -335,7 +332,7 @@ class Marcas(object):
                 tipo, nome = "Colector", self.marca[self.col[t.Id]]
             elif t.Id in self.tq:
                 tipo, nome = "Tubo de Queda", self.tq[t.Id]
-                self._por(t, "Mark", nome)
+                self.mudados += esg.limpar_mark(t)
             elif t.Id in self.rni:
                 tipo, nome = "RNI", self.rni[t.Id]
             elif self.conta.get(t.Id, 0) and esg.tipo_tubo(t):

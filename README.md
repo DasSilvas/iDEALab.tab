@@ -231,7 +231,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 **Rede modelada à mão: 2 → 3 → 2.** Não é preciso correr o botão 1. O 2 marca a rede pelas ligações, sem mexer na geometria:
 
 - Coletor: do conector de saída de uma caixa até à caixa seguinte, com o nome da primeira.
-- Tubo de queda: tubos a prumo com mais de 2 m e com aparelhos (ou já marcados), a parte de cima e o pé até à caixa. Pode ter desvios. Quem já tem marca TQ.nn fica com ela.
+- Tubo de queda: tubos a prumo com mais de 2 m e com aparelhos (ou já marcados), a parte de cima e o pé até à caixa. Pode ter desvios. Quem já tem TQ.nn no `Troço` fica com ele.
 - RNI: tubos que servem dois ou mais aparelhos, até ao tubo de queda ou à caixa. Se já estiverem numerados de seguida, ficam como estão.
 - Caixas: `Mark` de montante para jusante e as duas cotas. A caixa pública não é numerada.
 - Um tubo marcado que afinal só serve um aparelho é desmarcado, e a lista diz quais.
@@ -285,11 +285,11 @@ Para anular um script, usar Ctrl+Z no Revit.
 |---|---|---|---|---|
 | Caixa | ED.01 | - | - | `Cota de Topo da Caixa`, `Cota de Fundo da Caixa` |
 | Tubo que sai da caixa | - | ED.01 | `Colector` | Tipo PVC, sistema Sanitary |
-| Tubo de queda, toda a prumada e o pé até à caixa | TQ.01 | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
+| Tubo de queda, toda a prumada e o pé até à caixa | - | TQ.01 | `Tubo de Queda` | Tipo PVC, sistema Sanitary |
 | Ramal não individual, a partir da primeira junção | - | RNI.01 | `RNI` | Tipo PVC, sistema Sanitary |
 
 - As caixas são numeradas de montante para jusante: a última tem o maior número. Com vários ramos, começa pelo que tem a caixa mais a norte.
-- Um tubo de queda que já tenha uma marca TQ.nn fica com ela.
+- Um tubo de queda que já tenha TQ.nn no `Troço` fica com ele. Se só o tiver no `Mark`, passa para o `Troço` e o `Mark` fica vazio, para não repetir a informação.
 - Se a rede não couber com a altura da caixa de ramal, ou se o tubo até à caixa pública passar de 4%, o script propõe a altura certa e, com um sim, troca o type da caixa no mesmo sítio.
 - Um ramal que o Revit não consiga montar fica em linhas, com o motivo na lista.
 - O topo do tubo de queda leva uma tampa: com as duas pontas abertas, o Revit não passa o caudal.
@@ -307,7 +307,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Caixas: a inclinação é a do tubo, de face a face, e não a distância entre centros. Se os degraus de 5 cm a fizerem passar de 4%, aceita-se menos de 2%, nunca menos de 1%.
 - Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Procuram-se até 3 m de cada fachada e no prolongamento dessa faixa até à caixa de ramal. Os coletores vão de preferência paralelos às fachadas e afastados da casa; só o último troço pode ir enviesado. Os pesos estão no início do `rpae_proposta.py`.
 - As caixas já no modelo ficam onde estão e o script liga-as; só põe outra se for preciso (mais de 15 m ou ângulo inferior a 90°).
-- Ao correr outra vez, as caixas são renumeradas de montante para jusante, com o `Mark`, as cotas e o `Troço` do tubo de saída. Os RNI também; um tubo de queda já marcado fica com a marca que tem.
+- Ao correr outra vez, as caixas são renumeradas de montante para jusante, com o `Mark`, as cotas e o `Troço` do tubo de saída. Os RNI também; um tubo de queda que já tenha TQ.nn no `Troço` fica com ele.
 - Na janela, antes de criar, aparecem os avisos que obrigam a decidir: tubo de queda a mais de 10 x DN da caixa, entrada a menos de 90°, coletor que já não chega à caixa seguinte e caixa que não recebe nada.
 - Depois de mover ou apagar caixas numa rede já criada: botão 4 a manter as caixas, e só depois o botão 1.
 - Sem toposolid, a tampa das caixas novas fica 0,02 m abaixo do piso 0.
