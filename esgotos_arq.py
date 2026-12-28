@@ -12,6 +12,9 @@ import rpae_proposta as proposta
 
 PE = 0.3048
 
+# Um Room com uma destas palavras no nome é terraço
+TERRACOS = ["terraço", "terraco", "varanda"]
+
 
 def _lista(d, categoria):
     return list(FilteredElementCollector(d).OfCategory(categoria)
@@ -34,6 +37,7 @@ class Arquitetura(object):
             if d is not None:
                 fontes.append((d, link.GetTotalTransform()))
         self.salas = []
+        self.terracos = []          # Rooms de terraço: não são casa
         for d, t in fontes:
             self._ler_salas(d, t)
         self._ler_paredes(fontes)
@@ -56,8 +60,12 @@ class Arquitetura(object):
                 pol.append((p.X * PE, p.Y * PE))
             z = t.OfPoint(XYZ(0, 0, r.Level.Elevation)).Z * PE
             nome = r.get_Parameter(BuiltInParameter.ROOM_NAME).AsString()
-            self.salas.append({"id": str(r.Id), "nome": nome or "",
-                               "cota": round(z, 3), "pol": pol})
+            s = {"id": str(r.Id), "nome": nome or "",
+                 "cota": round(z, 3), "pol": pol}
+            if [1 for n in TERRACOS if n in s["nome"].lower()]:
+                self.terracos.append(s)
+            else:
+                self.salas.append(s)
 
     def no_piso(self, cota):
         """Compartimentos do piso com esta cota (tolerância de 0,60 m)."""
@@ -68,7 +76,6 @@ class Arquitetura(object):
         self.paredes = []           # todas, com os mesmos dados
         self.vaos_z = []            # (ponto, largura, zmin, zmax)
         self.vaos = []              # (ponto, largura)
-        self.portas = []            # (ponto, direção da largura, zmin)
         duvida = []
         larguras = [BuiltInParameter.FAMILY_WIDTH_PARAM,
                     BuiltInParameter.DOOR_WIDTH,
@@ -107,14 +114,6 @@ class Arquitetura(object):
                         self.vaos_z.append((
                             q, larg or 1.5, (bb.Min.Z + t.Origin.Z) * PE,
                             (bb.Max.Z + t.Origin.Z) * PE))
-                        if cat == BuiltInCategory.OST_Doors:
-                            try:
-                                v = t.OfVector(e.FacingOrientation)
-                                self.portas.append((
-                                    q, (v.X, v.Y),
-                                    (bb.Min.Z + t.Origin.Z) * PE))
-                            except:
-                                pass
                     if larg > 0:
                         self.vaos.append((q, larg))
                     else:
@@ -209,43 +208,52 @@ class Arquitetura(object):
         return max(z) if z else None
 
 
-    def terraco(self, z):
-        """Há uma porta que dá para uma cobertura a esta cota?"""
-        for p, v, z0 in self.portas:
-            if abs(z0 - z) > 0.35:
-                continue
-            for lado in (0.8, -0.8):
-                topo = self.topo((p[0] + v[0] * lado, p[1] + v[1] * lado))
-                if topo is not None and abs(topo - z) < 0.10:
-                    return True
-        return False
-
-    def saida(self, ponto):
+    def terraco(self, ponto, z):
         """
-        (cota, motivo) da abertura de um tubo de queda para o exterior,
-        pelo art. 233.º, n.º 5, do DR 23/95. (None, "") sem cobertura.
-        As chaminés não se conseguem ler.
+        O Room de terraço por onde sai um tubo a esta cota, ou None. O tubo
+        pode ir na parede ao lado: conta até 0,60 m do limite do Room.
+        """
+        for s in self.terracos:
+            if (abs(s["cota"] - z) <= 0.6
+                    and proposta.dist_poligono(ponto, s["pol"]) <= 0.60):
+                return s
+        return None
+
+    def regras_saida(self, ponto, acima=regras.SAIDA_COBERTURA):
+        """
+        [(cota mínima, regra)] da abertura de um tubo de queda para o
+        exterior, pelo art. 233.º, n.º 5, do DR 23/95; [] sem cobertura.
+        acima: metros acima da cobertura. As chaminés não se conseguem ler.
         """
         laje = self.topo(ponto)
         if laje is None:
-            return None, ""
-        if self.terraco(laje):
-            r = [(laje + regras.SAIDA_TERRACO, "terraço, {:.2f} m acima "
-                  "do pavimento".format(regras.SAIDA_TERRACO))]
+            return []
+        s = self.terraco(ponto, laje)
+        if s:
+            r = [(laje + regras.SAIDA_TERRACO, "{:.2f} m acima do pavimento "
+                  "do terraço (Room {})".format(regras.SAIDA_TERRACO,
+                                                s["nome"]))]
         else:
-            r = [(laje + regras.SAIDA_COBERTURA, "{:.2f} m acima da "
-                  "cobertura".format(regras.SAIDA_COBERTURA))]
+            r = [(laje + acima, "{:.2f} m acima da cobertura".format(acima))]
         # Dentro de uma platibanda, tem de sair por cima dela
-        r += [(z1 + regras.SAIDA_COBERTURA, "{:.2f} m acima da "
-               "platibanda".format(regras.SAIDA_COBERTURA))
+        r += [(z1 + acima, "{:.2f} m acima da platibanda".format(acima))
               for a, b, esp, z0, z1 in self.paredes if z1 > laje
               and regras._dist_ponto_seg(ponto, a, b) < esp / 2 + 0.05]
-        r += [(z1 + regras.SAIDA_VERGA, "{:.2f} m acima da verga de um vão "
-               "a menos de {:.0f} m".format(regras.SAIDA_VERGA,
-                                            regras.SAIDA_DIST_VAO))
-              for p, larg, z0, z1 in self.vaos_z
-              if regras.distancia(ponto, p) - larg / 2
-              < regras.SAIDA_DIST_VAO]
+        vergas = [z1 for p, larg, z0, z1 in self.vaos_z
+                  if regras.distancia(ponto, p) - larg / 2
+                  < regras.SAIDA_DIST_VAO]
+        if vergas:
+            r.append((max(vergas) + regras.SAIDA_VERGA, "{:.2f} m acima da "
+                      "verga de um vão a menos de {:.0f} m, à cota "
+                      "{:.2f}".format(regras.SAIDA_VERGA,
+                                      regras.SAIDA_DIST_VAO, max(vergas))))
+        return r
+
+    def saida(self, ponto):
+        """(cota, regra) que manda; (None, "") sem cobertura."""
+        r = self.regras_saida(ponto)
+        if not r:
+            return None, ""
         # A primeira só cede se outra pedir mesmo mais
         melhor = r[0]
         for x in r[1:]:
@@ -255,11 +263,16 @@ class Arquitetura(object):
 
 
 def ler_nomes(doc, aparelhos):
-    """Preenche esg.NOMES_SALAS, para saber quais estão em balneários."""
-    salas = Arquitetura(doc).salas
+    """
+    Preenche esg.NOMES_SALAS, para saber quais estão em balneários. Devolve
+    a arquitetura que leu.
+    """
+    casa = Arquitetura(doc)
+    salas = casa.salas
     for a in aparelhos:
         p = a.Location.Point
         s = proposta.compartimento(
             (p.X * PE, p.Y * PE),
             [x for x in salas if abs(x["cota"] - p.Z * PE) <= 0.6])
         esg.NOMES_SALAS[a.Id.ToString()] = s["nome"] if s else ""
+    return casa

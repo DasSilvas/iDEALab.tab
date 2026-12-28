@@ -80,7 +80,8 @@ def entrada_45(principal, ramal):
 DIST_TQ_CAIXA = 10
 
 # Abertura dos tubos de queda para o exterior (art. 233.º, n.º 5)
-SAIDA_COBERTURA = 0.60   # acima da cobertura; o mínimo é 0,50
+SAIDA_COBERTURA = 0.60   # acima da cobertura, ao criar
+SAIDA_COBERTURA_MIN = 0.50   # o mínimo do regulamento, ao verificar
 SAIDA_TERRACO = 2.00     # acima do pavimento, se for terraço
 SAIDA_VERGA = 1.00       # acima das vergas de portas e janelas próximas
 SAIDA_DIST_VAO = 4.0     # próximas são a menos disto

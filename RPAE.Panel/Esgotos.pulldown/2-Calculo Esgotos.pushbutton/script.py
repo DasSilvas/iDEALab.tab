@@ -165,6 +165,39 @@ def calcular(tubos, montante):
                       "geral de simultaneidade".format(sem_contagem))
 
 
+def verificar_saidas(casa, marcas):
+
+    """
+    Avisa se a abertura de um tubo de queda para o exterior não cumprir o
+    art. 233.º, n.º 5, do DR 23/95. Não altera nada.
+    """
+
+    seus = {}
+    for i in marcas.tq:
+        seus.setdefault(marcas.tq[i], []).append(marcas.el[i])
+
+    print("SAÍDAS DOS TUBOS DE QUEDA (art. 233.º do DR 23/95)")
+
+    for nome in sorted(seus):
+        c = max([k.Origin for t in seus[nome] for k in esg.conectores(t)],
+                key=lambda o: o.Z)
+        z = c.Z * esg.PE
+        lista = casa.regras_saida((c.X * esg.PE, c.Y * esg.PE),
+                                  regras.SAIDA_COBERTURA_MIN)
+        falta = [x for x in lista if x[0] > z + 0.01]
+        print("{} | saída à cota {:.2f} | {}".format(
+            nome, z, "sem cobertura no modelo, não verificada" if not lista
+            else "NÃO CUMPRE" if falta else "cumpre: " + max(lista)[1]))
+        for minimo, regra in falta:
+            avisos.append("{}: a saída não cumpre, faltam {:.2f} m. Tem de "
+                          "ficar {}".format(nome, minimo - z, regra))
+
+    if seus:
+        print("Chaminés a menos de 0,50 m: confirmar à mão. Um terraço "
+              "precisa de um Room com Terraço no nome")
+    print("")
+
+
 def principal():
 
     tubos = esg.tubos_esgoto(doc)
@@ -188,7 +221,7 @@ def principal():
         avisos.append("{} caixas sem tubo de saída (só a última pode "
                       "não ter)".format(sem_saida))
 
-    arq.ler_nomes(doc, esg.obter_aparelhos(doc))
+    casa = arq.ler_nomes(doc, esg.obter_aparelhos(doc))
 
     tg = TransactionGroup(doc, "Cálculo Esgotos")
     tg.Start()
@@ -210,6 +243,8 @@ def principal():
         tg.RollBack()
         print("ERRO, o modelo não foi alterado.")
         raise
+
+    verificar_saidas(casa, marcas)
 
     for nome in esg.balnearios(esg.obter_aparelhos(doc)):
         avisos.append("{}: aparelhos contados com uso simultâneo".format(

@@ -1391,8 +1391,8 @@ def escrever(d):
 
     if d["quedas"]:
         avisos.append("saídas na cobertura: confirmar chaminés a menos de "
-                      "0,50 m (a saída tem de as passar em 0,20 m) e se "
-                      "alguma cobertura é terraço sem porta para ela")
+                      "0,50 m (a saída tem de as passar em 0,20 m). Um terraço "
+                      "precisa de um Room com Terraço no nome")
 
     for nome in esg.balnearios([a["e"] for a in d["todos"].values()]):
         avisos.append("{}: aparelhos contados com uso simultâneo".format(
