@@ -166,6 +166,26 @@ class Rede(object):
                     return t
         raise Exception("o ramal não chega ao tubo de queda")
 
+    def mudar_dn(self, tubos, pecas, dn):
+        """Muda o DN de um tubo de queda modelado, com as suas curvas."""
+        def soltas():
+            return len([1 for t in tubos for c in esg.conectores(t)
+                        if not c.IsConnected])
+        antes = soltas()
+        for t in tubos:
+            t.LookupParameter("Diameter").Set(dn / 304.8)
+        self.doc.Regenerate()
+        for f in pecas:
+            p = f.LookupParameter("Nominal Radius") if f.IsValidObject \
+                else None
+            if p is not None and not p.IsReadOnly:
+                p.Set(dn / 304.8 / 2.0)
+        self.doc.Regenerate()
+        if soltas() != antes or [t for t in tubos if abs(
+                t.Diameter * 304.8 - dn) > 0.5]:
+            raise Exception("não consegui passar o tubo de queda {} para "
+                            "DN{}: mudar à mão".format(tubos[0].Id, dn))
+
     def acrescentar_pe(self, tubos, pontos):
         """
         Uma prumada já no modelo, solta em baixo: acerta-se a ponta e

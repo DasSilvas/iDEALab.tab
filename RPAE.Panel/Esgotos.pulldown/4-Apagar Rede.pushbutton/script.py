@@ -91,6 +91,20 @@ def prumadas(tubos_marcados):
     return r
 
 
+def religar(tubo):
+
+    """Num tubo de queda com desvio, volta a ligar às curvas que ficaram."""
+
+    doc.Regenerate()
+
+    for c in esg.conectores(tubo):
+        for f in esg.obter(doc, BuiltInCategory.OST_PipeFitting):
+            for k in esg.conectores(f):
+                if (not c.IsConnected and not k.IsConnected
+                        and k.Origin.DistanceTo(c.Origin) * PE < 0.002):
+                    c.ConnectTo(k)
+
+
 def apagar(d, manter, repor):
 
     rede = criador.Rede(doc)
@@ -122,6 +136,7 @@ def apagar(d, manter, repor):
         criador.por(t, "Tubo de Queda", 1)
         if q["minha"]:
             esg.marcar_criado(t)
+        religar(t)
 
     for g in repor:
         guias.repor(doc, g)

@@ -271,6 +271,8 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Colocar a última caixa, com a altura certa e o conector virado para a rua, e ligar nela o parâmetro Sim/Não `Caixa de Ramal`.
 - Se a caixa da rede pública também estiver modelada, ligar nela só `Caixa Publica`: recebe o tubo da caixa de ramal e não é numerada nem mexida.
 - As caixas e os tubos de queda já colocados ficam onde estão: o script 1 propõe só o que falta.
+- Tubo de queda modelado: se o DN for menor do que o do cálculo, o script 1 aumenta-o antes de ligar os ramais; se for maior, fica até DN125; acima disso passa para o do cálculo, porque não há forquilhas a 45°. Se já tiver ramais ligados, não lhe mexe e avisa: usar o 2 e o 3.
+- Tubo de queda com desvio: ligar as prumadas com as curvas. Conta como um só; em cada piso, os ramais vão à prumada que lá passa.
 - A arquitetura vem do link carregado: *Rooms* da última fase, paredes com *Function* = Exterior, vãos, lajes e toposolid. O que está demolido não conta.
 - O caudal de cada aparelho vem do nome da família ou do type (sanita, lavatório, chuveiro, máquina...). O DN mínimo vem do conector.
 

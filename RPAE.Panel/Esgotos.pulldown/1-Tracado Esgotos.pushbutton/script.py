@@ -59,6 +59,7 @@ ACIMA_COBERTURA = 0.60       # tubo de queda acima da última laje (m)
 LAJE = 0.30                  # laje térrea: o tubo enterrado passa por baixo
 DN_COLETOR = 125
 DN_TQ = 110
+DN_TQ_FORQUILHA = 125        # maior DN com forquilha a 45° no catálogo
 
 # Pelo MCP: MODO "ver", "marcas" ou "criar", em vez da janela.
 # CAIXA_TESTE: (x, y, tampa, altura, saída) simula a caixa de ramal, só a ver
@@ -114,16 +115,63 @@ def saida_da_caixa(caixa):
     return v
 
 
+def descer(tubo):
+
+    """
+    De uma prumada para baixo, pelas ligações: (prumada seguinte noutro
+    sítio, ou None; tubos do desvio, ou os do pé). Num tê, os ramais entram por cima: o
+    caminho é o da boca mais baixa.
+    """
+
+    p = metros(esg.conectores(tubo)[0].Origin)
+    c = min(esg.conectores(tubo), key=lambda c: c.Origin.Z)
+    desvio, vistos = [], set([tubo.Id])
+
+    for passo in range(60):
+        seguinte = [o.Owner for o in c.AllRefs if o.Owner.Id not in vistos
+                    and (isinstance(o.Owner, Pipe) or esg.e_categoria(
+                        o.Owner, BuiltInCategory.OST_PipeFitting))]
+        if not seguinte:
+            return None, desvio
+        e = seguinte[0]
+        vistos.add(e.Id)
+        if isinstance(e, Pipe):
+            if esg.a_prumo(e):
+                if regras.distancia(p, metros(
+                        esg.conectores(e)[0].Origin)) >= 0.10:
+                    return e, desvio
+            else:
+                desvio.append(e)
+        outras = [k for k in esg.conectores(e)
+                  if k.Origin.DistanceTo(c.Origin) > 0.001]
+        if not outras:
+            return None, desvio
+        c = min(outras, key=lambda k: k.Origin.Z)
+
+    return None, desvio
+
+
 def ler_quedas(tubos):
 
     """
-    Prumadas já no modelo: {id do tubo mais baixo: dict(ponto, marca,
-    tubos)}. Conta o que tem Tubo de Queda ligado e qualquer tubo
-    vertical com mais de 2 m; depois, tudo o que estiver na mesma vertical.
+    Tubos de queda já no modelo: {id do tubo mais baixo: dict(ponto, marca,
+    tubos, prumadas, pe, pecas, real, maior, presa)}. Conta o que tem Tubo de Queda ligado e
+    qualquer tubo vertical com mais de 2 m; depois, tudo o que estiver na
+    mesma vertical. Com desvio, é um só: ponto é o da prumada de baixo.
+    real e maior: o menor e o maior DN modelados; presa: já lá entram ramais.
     """
 
     verticais = [(metros(esg.conectores(t)[0].Origin), t)
                  for t in tubos if esg.a_prumo(t)]
+
+    def cotas(t):
+        return [c.Origin.Z * PE for c in esg.conectores(t)]
+
+    def na_vertical(p):
+        return sorted([t for q, t in verticais
+                       if regras.distancia(p, q) < 0.10],
+                      key=lambda t: min(cotas(t)))
+
     prumadas = []
 
     for p, t in verticais:
@@ -134,17 +182,77 @@ def ler_quedas(tubos):
                          if regras.distancia(q, p) < 0.10]):
             prumadas.append(p)
 
+    # Para onde segue cada prumada, se tiver desvio
+    por_baixo, desvios = {}, {}
+    n = 0
+    while n < len(prumadas):
+        e, desvio = descer(na_vertical(prumadas[n])[0])
+        if e is not None:
+            p = metros(esg.conectores(e)[0].Origin)
+            iguais = [k for k, q in enumerate(prumadas)
+                      if regras.distancia(q, p) < 0.10]
+            if not iguais:
+                prumadas.append(p)
+                iguais = [len(prumadas) - 1]
+            por_baixo[n] = iguais[0]
+        desvios[n] = [x for x in desvio if esg.tipo_tubo(x) != "COL"]
+        n += 1
+
     r = {}
 
-    for p in prumadas:
-        meus = sorted([t for q, t in verticais
-                       if regras.distancia(p, q) < 0.10],
-                      key=lambda t: min([c.Origin.Z
-                                         for c in esg.conectores(t)]))
-        r[str(meus[0].Id)] = {"ponto": p, "tubos": meus,
-                              "marca": esg.nome_queda(meus)}
+    for n in range(len(prumadas)):
+        if n in por_baixo:
+            continue
+        partes, meus = [n], []
+        for k in partes:                # a lista cresce durante o ciclo
+            partes += [j for j in sorted(por_baixo) if por_baixo[j] == k
+                       and j not in partes]
+        lances = []
+        for k in partes:
+            seus = na_vertical(prumadas[k])
+            z = [v for t in seus for v in cotas(t)]
+            lances.append({"ponto": prumadas[k], "z0": min(z),
+                           "z1": max(z)})
+            meus += seus + (desvios[k] if k != n else [])
+        pecas = [o.Owner for t in meus + desvios[n] for c in esg.conectores(t)
+                 for o in c.AllRefs if esg.e_categoria(
+                     o.Owner, BuiltInCategory.OST_PipeFitting)]
+        r[str(na_vertical(prumadas[n])[0].Id)] = {
+            "ponto": prumadas[n], "tubos": meus, "prumadas": lances,
+            "marca": esg.nome_queda(meus), "pecas": pecas,
+            "pe": desvios[n],
+            "real": int(round(min([t.Diameter for t in meus]) * 304.8)),
+            "maior": int(round(max([t.Diameter for t in meus]) * 304.8)),
+            "presa": bool([f for f in pecas
+                           if len(esg.conectores(f)) > 2])}
 
     return r
+
+
+def ponto_em(q, z):
+
+    """Onde está o tubo de queda a esta cota; só muda se tiver desvio."""
+
+    partes = q.get("prumadas") or []
+
+    if len(partes) < 2:
+        return q["ponto"]
+
+    return min(partes, key=lambda x: max(
+        x["z0"] - z, z - x["z1"], 0.0))["ponto"]
+
+
+def quedas_em(quedas, z):
+
+    return dict([(i, dict(quedas[i], ponto=ponto_em(quedas[i], z)))
+                 for i in quedas])
+
+
+def cota_suspensa(cota):
+
+    """Por onde entram no tubo de queda os ramais por baixo da laje."""
+
+    return cota - TETO_FALSO - 0.20
 
 
 def ler_aparelhos(casa):
@@ -548,7 +656,8 @@ def ler_guias(cima, piso0, cotas_cima, quedas):
             continue
         # Jusante é a ponta mais perto de um tubo de queda
         longe, i, virar = min([(regras.distancia(
-            g["linha"][v], quedas[i]["ponto"]), i, v == 0)
+            g["linha"][v], ponto_em(
+                quedas[i], cota_suspensa(g["cota"]))), i, v == 0)
             for i in quedas for v in (0, -1)])
         if virar:
             g["linha"] = g["linha"][::-1]
@@ -729,7 +838,8 @@ def propor(altura_nova=None):
     # Tubos de queda
     quedas = ler_quedas(esg.tubos_esgoto(doc))
     novas, falhas = proposta.propor_quedas(
-        cima, [q["ponto"] for q in quedas.values()],
+        cima, [x["ponto"] for q in quedas.values()
+               for x in q["prumadas"]],
         [fachadas] + [casa.paredes_da_casa(casa.no_piso(c), c)[0]
                       for c in cotas_cima], casa.vaos,
         [salas0] + [casa.no_piso(c) for c in cotas_cima],
@@ -752,15 +862,25 @@ def propor(altura_nova=None):
     if quedas:
         for a in cima.values():
             a["destino"] = min(quedas, key=lambda i: regras.distancia(
-                a["ponto"], quedas[i]["ponto"]))
+                a["ponto"], ponto_em(quedas[i], cota_suspensa(a["cota"]))))
     prontas, problemas = ler_guias(cima, piso0, cotas_cima, quedas) \
         if quedas else ([], [])
     for i in quedas:
         q = quedas[i]
-        q["dn"] = dn_queda([a for a in cima.values() if a["destino"] == i])
+        q["calculo"] = q["dn"] = dn_queda(
+            [a for a in cima.values() if a["destino"] == i])
+        if q["tubos"]:
+            # Fica com o DN do cálculo. Um maior mantém-se até DN125, que
+            # pode ser para cumprir os 10 x DN; acima não há forquilhas.
+            # Com ramais já ligados não se mexe: conta o que lá está
+            if q["presa"]:
+                q["dn"] = q["real"]
+            elif q["maior"] <= DN_TQ_FORQUILHA:
+                q["dn"] = max(q["dn"], q["maior"])
         q["limite"] = regras.DIST_TQ_CAIXA * q["dn"] / 1000.0
     for g in prontas:
-        preparar_guia(casa, g, cima, quedas)
+        preparar_guia(casa, g, cima, quedas_em(
+            quedas, cota_suspensa(g["cota"])))
     # Percurso possível com a altura da caixa de ramal, para os ramais
     # ainda passarem por baixo da laje
     alcance = ((piso0 - LAJE - DN_COLETOR / 1000.0 - proposta.SOB_LAJE
@@ -821,8 +941,11 @@ def propor(altura_nova=None):
     sanitas = []
 
     if quedas:
-        alvos = dict([(i, quedas[i]["ponto"]) for i in quedas])
         for cota in cotas_cima:
+            # Com desvio, a posição depende da altura a que se entra
+            na_parede = quedas_em(quedas, cota + 0.20)
+            alvos = dict([(i, ponto_em(quedas[i], cota_suspensa(cota)))
+                          for i in quedas])
             piso = dict([(i, cima[i]) for i in cima
                          if cima[i]["cota"] == cota])
             # Primeiro as guias. As sanitas ficam no fim, por contarem para
@@ -838,11 +961,11 @@ def propor(altura_nova=None):
                     servem = g["servem"] if g else None
                     if sanitas_:
                         novos, porque = sanitas_pela_parede(
-                            casa, piso, cota, quedas, deste, ids, servem)
+                            casa, piso, cota, na_parede, deste, ids, servem)
                         sanitas += porque
                     else:
                         novos, porque = ramais_pela_parede(
-                            casa, piso, cota, quedas, ids, deste, servem)
+                            casa, piso, cota, na_parede, ids, deste, servem)
                         motivos += porque
                     for x in novos:
                         x["guia"] = g
@@ -896,7 +1019,8 @@ def propor(altura_nova=None):
                     ["{} (id {})".format(cima[i]["nome"], i)
                      for i in g["ids"]])))
     for x in ramais:
-        x["fim"] = quedas[x["grupo"]["destino"]]["ponto"]
+        x["fim"] = ponto_em(quedas[x["grupo"]["destino"]],
+                            cota_suspensa(x["cota"]))
     problemas += cruzamentos_das_guias(ramais, cima, lambda x: dn_comum(
         [cima[i] for i in x["grupo"]["ids"]]))
 
@@ -955,7 +1079,9 @@ def dn_coletores(d):
         if q > 0:
             dn = max(dn, regras.dn_comercial(rpae.d_rni(
                 q, inclinacao=i, rugosidade=100), "colector"))
-        r[c] = max([dn] + [r[k] for k in r if d["pai"][k] == c])
+        r[c] = max([dn] + [r[k] for k in r if d["pai"][k] == c]
+                   + [k["dn"] for k in d["quedas"].values()
+                      if k["caixa"] == c])
         j = d["pai"][c]
         if j is not None:
             chega[j] = chega[j] + chega[c]
@@ -979,7 +1105,7 @@ def altura_dos_tetos(d):
         seus = [d["cima"][i] for i in x["grupo"]["ids"]]
         dn = dn_comum(seus) if x["marca"] else max(
             [dn_individual(a) for a in seus])
-        fim = d["quedas"][x["grupo"]["destino"]]["ponto"]
+        fim = x["fim"]
         for a, b in linhas_do_ramal(x):
             n = max(int(regras.distancia(a, b) / 0.25), 1)
             for k in range(n + 1):
@@ -1104,7 +1230,7 @@ def escrever(d):
         c = q["caixa"]
         seus = [a for a in d["cima"].values() if a.get("destino") == i]
         qc = q_calculo(seus)
-        dn = q["dn"] = dn_queda(seus)
+        dn = q["dn"]
         m = proposta.CAIXA_PEQUENA
         if c in d["elementos"]:
             m = min(esg.meia_largura(d["elementos"][c]))
@@ -1118,6 +1244,17 @@ def escrever(d):
                       q["sala"], ", num canto" if q["canto"] else ""),
                   len(seus), qc, dn, dist, marca[c], maximo))
 
+        if len(q.get("prumadas") or []) > 1:
+            print("    com desvio: {} prumadas".format(len(q["prumadas"])))
+        if q["tubos"] and dn != q["real"]:
+            print("    está em DN{}, passa a DN{}".format(q["real"], dn))
+        elif q["tubos"] and dn > q["calculo"]:
+            print("    o cálculo pede DN{}, fica o que lá está".format(
+                q["calculo"]))
+        elif q["tubos"] and dn < q["calculo"]:
+            graves.append("{} está em DN{} e precisa de DN{}, mas já tem "
+                          "ramais ligados: usar os botões 2 e 3".format(
+                              q["marca"], dn, q["calculo"]))
         if dist > maximo + 0.005:
             graves.append("{} está a {:.2f} m da {} e o máximo é {:.2f} m "
                           "(10 x DN)".format(q["marca"], dist, marca[c],
@@ -1619,6 +1756,8 @@ def criar_quedas(d, rede, caixas):
             face_da_caixa(c), eixo_da_caixa(c), regras.INCLINACAO, 0.17)
 
         if q["tubos"]:
+            if q["dn"] != q["real"]:
+                rede.mudar_dn(q["tubos"] + q["pe"], q["pecas"], q["dn"])
             # Prumada já no modelo: se estiver solta em baixo, leva o pé
             q["tubos"] = rede.acrescentar_pe(q["tubos"], pe)
         else:
