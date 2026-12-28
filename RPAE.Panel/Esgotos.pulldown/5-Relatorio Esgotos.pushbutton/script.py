@@ -65,14 +65,23 @@ def principal():
     print("Gravado: {}".format(caminho))
     print("RNI {}, tubos de queda {}, coletores {}".format(
         len(dados["RNI"]), len(dados["TQ"]), len(dados["COL"])))
+    maus = ["{}: {}".format(e["nome"], ", ".join(sorted(
+        rpae_relatorio.falhas(t, e).values())))
+        for t in ("RNI", "TQ", "COL") for e in dados[t]
+        if rpae_relatorio.falhas(t, e)]
+    for m in maus:
+        print("NÃO CUMPRE: " + m)
+    if not maus:
+        print("Tudo dentro dos limites.")
     for a in avisos:
         print("AVISO: " + a)
 
     if SAIDA is None:
         from pyrevit import forms
         forms.alert("Relatório gravado.", sub_msg="\n\n".join(
-            [caminho] + ["AVISO: " + a for a in avisos[:4]]),
-            title=__title__, warn_icon=bool(avisos))
+            [caminho] + ["NÃO CUMPRE: " + m for m in maus[:4]]
+            + ["AVISO: " + a for a in avisos[:4]]),
+            title=__title__, warn_icon=bool(avisos or maus))
 
 
 try:

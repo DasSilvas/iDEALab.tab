@@ -186,6 +186,30 @@ class Rede(object):
             raise Exception("não consegui passar o tubo de queda {} para "
                             "DN{}: mudar à mão".format(tubos[0].Id, dn))
 
+    def subir_topo(self, tubos, z):
+        """
+        Prolonga um tubo de queda modelado até à cota de saída. Devolve
+        False se o topo estiver ligado a outra coisa que não uma tampa.
+        """
+        t = max(tubos, key=lambda t: max(
+            [k.Origin.Z for k in esg.conectores(t)]))
+        c = max(esg.conectores(t), key=lambda k: k.Origin.Z)
+        if c.Origin.Z * PE > z - 0.01:
+            return True
+        for o in list(c.AllRefs):
+            e = o.Owner
+            if e.Id == t.Id or not isinstance(e, FamilyInstance):
+                continue
+            if len(esg.conectores(e)) > 1:
+                return False
+            self.doc.Delete(e.Id)
+            self.doc.Regenerate()
+        c = max(esg.conectores(t), key=lambda k: k.Origin.Z)
+        c.Origin = XYZ(c.Origin.X, c.Origin.Y, z / PE)
+        self.doc.Regenerate()
+        self.tampar(t)
+        return True
+
     def acrescentar_pe(self, tubos, pontos):
         """
         Uma prumada já no modelo, solta em baixo: acerta-se a ponta e

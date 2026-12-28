@@ -55,7 +55,6 @@ DN_PAREDE = 75               # máximo embebido na horizontal
 INCLINACOES = [0.02, 0.03, 0.04]    # por esta ordem, até o DN chegar
 ABAIXO_PISO = 0.02          # tampa das caixas novas, se não houver toposolid
 EIXO_CAIXA = 0.07            # do fundo da caixa ao eixo dos tubos
-ACIMA_COBERTURA = 0.60       # tubo de queda acima da última laje (m)
 LAJE = 0.30                  # laje térrea: o tubo enterrado passa por baixo
 DN_COLETOR = 125
 DN_TQ = 110
@@ -886,10 +885,25 @@ def propor(altura_nova=None):
     alcance = ((piso0 - LAJE - DN_COLETOR / 1000.0 - proposta.SOB_LAJE
                 - regras.PASSO_ALTURA) - (tampas[final] - altura)
                ) / (regras.INCLINACAO * 1.1)
+    ids_q = list(quedas)
+    dentro, sem_sitio = proposta.caixas_interiores(
+        [(quedas[i]["ponto"], quedas[i]["limite"]) for i in ids_q], fixas,
+        terreno, salas0, casa.paredes_a_cota(piso0 + 1.0),
+        [a["ponto"] for a in baixo.values()], fixas[final])
+    for n in sem_sitio:
+        problemas.append("o tubo de queda em ({:.2f}; {:.2f}) está no "
+                         "interior e não há sítio para uma caixa a menos de "
+                         "{:.2f} m: pôr a caixa à mão ou mudar o tubo".format(
+                             *(quedas[ids_q[n]]["ponto"]
+                               + (quedas[ids_q[n]]["limite"],))))
+    com_dentro = dict(fixas)
+    com_dentro.update(dentro)
     pontos = proposta.propor_caixas(
-        fixas, final, saida_final,
+        com_dentro, final, saida_final,
         [(q["ponto"], q["limite"]) for q in quedas.values()],
-        [a["ponto"] for a in baixo.values()], terreno, alcance)
+        [a["ponto"] for a in baixo.values()], terreno, alcance, len(dentro))
+    for c in dentro:
+        tampas[c] = piso0
 
     pai, ordem, saidas, custo = proposta.ligar(
         pontos, final, saida_final, terreno)
@@ -919,9 +933,13 @@ def propor(altura_nova=None):
     for q in quedas.values():
         q["caixa"] = proposta.destino(
             q["ponto"], q["limite"], pontos, saidas)[1]
-        topo = casa.topo(q["ponto"])
-        q["topo"] = (topo if topo else max(cotas_cima or [piso0]) + 3) \
-            + ACIMA_COBERTURA
+        q["topo"], q["saida"] = casa.saida(ponto_em(q, 9999.0))
+        if q["topo"] is None:
+            q["topo"] = max(cotas_cima or [piso0]) + 3 \
+                + regras.SAIDA_COBERTURA
+            q["saida"] = "sem cobertura no modelo: confirmar à mão"
+        if q["tubos"]:
+            q["alto"] = max([x["z1"] for x in q["prumadas"]])
     ordem_q = sorted(quedas, key=lambda i: (
         numeros.index(quedas[i]["caixa"]), -quedas[i]["ponto"][1]))
     marca_q = proposta.numerar_quedas(
@@ -1024,7 +1042,13 @@ def propor(altura_nova=None):
     problemas += cruzamentos_das_guias(ramais, cima, lambda x: dn_comum(
         [cima[i] for i in x["grupo"]["ids"]]))
 
-    return {"guias": prontas, "problemas": problemas,
+    for c in dentro:
+        s = proposta.compartimento(dentro[c], salas0)
+        avisos.append("{}: caixa no interior da casa, em {}, porque o tubo de "
+                      "queda está longe do exterior. Tampa estanque; confirmar "
+                      "o sítio".format(marca[c], s["nome"] if s else "?"))
+
+    return {"dentro": dentro, "guias": prontas, "problemas": problemas,
             "todos": todos, "baixo": baixo, "cima": cima, "piso0": piso0,
             "elementos": elementos, "final": final, "pontos": pontos,
             "tampas": tampas, "pai": pai, "saidas": saidas, "cotas": cotas,
@@ -1176,7 +1200,8 @@ def escrever(d):
         texto = "{} | {} | topo {:.2f} | fundo {:.2f} | altura {:.2f}".format(
             "{} ({:.2f}; {:.2f})".format(marca[c], *pontos[c]),
             "caixa de ramal" if c == d["final"] else
-            "já no modelo" if c in d["elementos"] else "nova",
+            "já no modelo" if c in d["elementos"] else
+            "nova, no interior" if c in d["dentro"] else "nova",
             d["tampas"][c], x["soleira"], x["altura"])
         j = d["pai"][c]
         problemas = regras.avisos_caixa(x)
@@ -1196,7 +1221,8 @@ def escrever(d):
                     "tem {:.2f} m de altura, precisa de {:.2f}".format(
                         esg.altura_caixa(doc, e), x["altura"]))
 
-        if (c not in d["elementos"] and x["altura"] > 1.0
+        if (c not in d["elementos"] and c not in d["dentro"]
+                and x["altura"] > 1.0
                 and d["terreno"].casa(pontos[c])
                 < proposta.PAREDE + proposta.MEIA_FUNDA):
             problemas.append("com mais de 1 m é redonda e mais larga: "
@@ -1244,6 +1270,13 @@ def escrever(d):
                       q["sala"], ", num canto" if q["canto"] else ""),
                   len(seus), qc, dn, dist, marca[c], maximo))
 
+        if q["tubos"] and q["alto"] > q["topo"] - 0.01:
+            print("    saída à cota {:.2f}, a que já tem; o mínimo é {:.2f}, "
+                  "{}".format(q["alto"], q["topo"], q["saida"]))
+        else:
+            print("    saída à cota {:.2f}, {}{}".format(
+                q["topo"], q["saida"], ". Sobe {:.2f} m".format(
+                    q["topo"] - q["alto"]) if q["tubos"] else ""))
         if len(q.get("prumadas") or []) > 1:
             print("    com desvio: {} prumadas".format(len(q["prumadas"])))
         if q["tubos"] and dn != q["real"]:
@@ -1355,6 +1388,11 @@ def escrever(d):
                           "sítio".format(marca[c]))
 
     altura_dos_tetos(d)
+
+    if d["quedas"]:
+        avisos.append("saídas na cobertura: confirmar chaminés a menos de "
+                      "0,50 m (a saída tem de as passar em 0,20 m) e se "
+                      "alguma cobertura é terraço sem porta para ela")
 
     for nome in esg.balnearios([a["e"] for a in d["todos"].values()]):
         avisos.append("{}: aparelhos contados com uso simultâneo".format(
@@ -1760,6 +1798,10 @@ def criar_quedas(d, rede, caixas):
                 rede.mudar_dn(q["tubos"] + q["pe"], q["pecas"], q["dn"])
             # Prumada já no modelo: se estiver solta em baixo, leva o pé
             q["tubos"] = rede.acrescentar_pe(q["tubos"], pe)
+            if not rede.subir_topo(q["tubos"], q["topo"]):
+                d_bocas.append("{}: o topo já está ligado a outra peça, não o "
+                               "subi até {:.2f}".format(q["marca"],
+                                                        q["topo"]))
         else:
             q["tubos"] = rede.cadeia(pe, q["dn"])
 

@@ -245,6 +245,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Cada elemento mostra os afluentes, com o compartimento e o caudal. Cada aparelho e cada elemento aparece uma só vez, onde entra primeiro: a retrete aparece no RNI, e o RNI no tubo de queda.
 - Os valores são os do tubo com mais caudal do elemento, sem contar as descidas a 45°.
 - Grava `Calculo_Esgotos.xlsx` em `03-DISCIPLINE_FOLDERS\PH-Aguas e Esgotos\DR - Esgoto Doméstico`. Se a pasta não existir, pergunta onde.
+- Pinta a vermelho o que não cumpre: h/D, inclinação, velocidade e arrastamento dos coletores, e taxa de ocupação. Os limites estão por baixo de cada tabela.
 - Avisa se os afluentes não somarem o Qacumulado e se houver aparelhos por ligar.
 
 **Escolher por onde passa um RNI: desenhar uma guia → 1**
@@ -319,7 +320,8 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 **Como escolhe os sítios**
 
-- Tubos de queda: um por zona de águas, embebido no eixo de uma parede exterior que exista em todos os pisos, a 20 cm ou mais de janelas e portas. De preferência num canto, fora de quartos e salas. Acaba 0,60 m acima da última laje.
+- Tubos de queda: um por zona de águas, embebido no eixo de uma parede exterior que exista em todos os pisos, a 20 cm ou mais de janelas e portas. De preferência num canto, fora de quartos e salas. Se um que já modelaste ficar longe de mais do exterior (10 x DN), a caixa dele vai para dentro de casa, ao lado, longe de paredes e aparelhos e de preferência fora de quartos, salas e cozinha.
+- Saída na cobertura (art. 233.º, n.º 5): 0,60 m acima da cobertura ou da platibanda (o mínimo é 0,50); 2,00 m se for terraço, ou seja, se houver uma porta que dê para ela; e 1,00 m acima das vergas de portas e janelas a menos de 4 m. Um tubo de queda modelado que fique abaixo é prolongado; mais alto, fica. As chaminés não se leem: confirmar à mão.
 - Lavatórios, máquinas, lava-louças e bidés dos pisos de cima: pela parede do próprio piso, até DN75, com 2% e, se não chegar, 3 ou 4%. Só vão pelo teto se a parede for fina de mais, se já levar outro ramal ou se não houver percurso; a lista diz o motivo. Os que ficam lado a lado vão todos pela parede ou nenhum.
 - Sanitas dos pisos de cima: também pela parede, se a espessura chegar. Uma sozinha entra na parede do tubo de queda; várias levam um ramal reto por trás, com as entradas a 45° na horizontal (cerca de 27 cm para DN110). Se não couberem, a lista diz a espessura que falta e quanto o ramal das águas de sabão podia subir. O script nunca altera a parede.
 - Restantes ramais dos pisos de cima: por baixo da laje, com junções a 45°. No mesmo tubo de queda, as sanitas entram 28 cm acima das águas de sabão.
@@ -338,7 +340,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas. As guias de RNI não se aplicam aqui.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, alturas de saída na cobertura (fig. 138 do Pedroso), cruzamento com vigas e sapatas e pluviais.
+**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, cruzamento com vigas e sapatas e pluviais.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 

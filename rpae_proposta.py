@@ -907,9 +907,67 @@ def _caminho(ter, malha, a, alvos):
                 antes[q] = p
 
 
-def propor_caixas(fixas, raiz, saida_raiz, quedas, ramais, ter,
-                  alcance=None):
+def caixas_interiores(quedas, fixas, ter, salas, paredes, aparelhos, raiz):
     """
+    Uma caixa dentro de casa para cada tubo de queda que não tenha sítio
+    para ela no exterior, nem outra caixa, dentro do limite.
+    quedas: [(ponto, limite até à face)]; fixas: {id: (x, y)} já no modelo
+    paredes: [(a, b, espessura)] do piso; aparelhos: pontos do piso térreo
+    Devolve ({id: ponto}, [n.º dos que ficaram sem sítio]).
+    """
+    r, falhas, fora = {}, [], None
+    meia = ter.meia
+    for n, (tq, limite) in enumerate(quedas):
+        raio = limite + CAIXA_PEQUENA
+        volta = [(tq[0] + d * math.cos(math.radians(g)),
+                  tq[1] + d * math.sin(math.radians(g)))
+                 for d in [raio * k / 6.0 for k in range(1, 7)]
+                 for g in range(0, 360, 10)]
+        if ([1 for p in list(fixas.values()) + list(r.values())
+                if regras.distancia(p, tq) <= raio + 0.01]
+                or [1 for p in volta if ter.livre(p)]):
+            continue
+        if fora is None:
+            fora = ter.faixa(0.5, raiz)[0]
+        alvo = min(list(fixas.values()) + fora,
+                   key=lambda p: regras.distancia(p, tq))
+        melhor = None
+        d = meia + 0.30
+        while d <= raio - 0.02:
+            for g in range(0, 360, 10):
+                p = (tq[0] + d * math.cos(math.radians(g)),
+                     tq[1] + d * math.sin(math.radians(g)))
+                s = compartimento(p, salas)
+                if s is None or not dentro(p, s["pol"]):
+                    continue
+                # As caixas ficam alinhadas com o coletor: conta a diagonal
+                if [1 for a, b, esp in paredes if regras._dist_ponto_seg(
+                        p, a, b) < esp / 2 + meia * 1.1]:
+                    continue
+                if [1 for q in aparelhos
+                        if regras.distancia(p, q) < meia + 0.25]:
+                    continue
+                if not regras.entra_bem(p, tq, (alvo[0] - p[0],
+                                                alvo[1] - p[1])):
+                    continue
+                v = regras.distancia(p, alvo) + 0.5 * d
+                if [1 for e in EVITAR + ["cozinha"]
+                        if e in s["nome"].lower()]:
+                    v += 3.0
+                if melhor is None or v < melhor[0]:
+                    melhor = (v, p)
+            d += 0.10
+        if melhor is None:
+            falhas.append(n)
+        else:
+            r["I{}".format(len(r) + 1)] = melhor[1]
+    return r, falhas
+
+
+def propor_caixas(fixas, raiz, saida_raiz, quedas, ramais, ter,
+                  alcance=None, interiores=0):
+    """
+    interiores: quantas das fixas são caixas novas, dentro de casa
     alcance: percurso máximo até à raiz com a altura disponível
     fixas: {id: (x, y)} já no modelo, incluindo a raiz (caixa de ramal)
     quedas: [(ponto, limite até à face)]; ramais: [ponto] do piso térreo
@@ -918,7 +976,8 @@ def propor_caixas(fixas, raiz, saida_raiz, quedas, ramais, ter,
     ter.raiz = fixas[raiz]
     ter.custos.clear()
     # Se já há caixas no modelo, é para as ligar: só põe mais se for preciso
-    ter.custo_caixa = CUSTO_CAIXA if len(fixas) == 1 else 15.0
+    ter.custo_caixa = CUSTO_CAIXA if len(fixas) - interiores == 1 \
+        else 15.0
     malha, larga = ter.faixa(0.5, fixas[raiz])
 
     vistos = {}
