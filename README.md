@@ -348,9 +348,24 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 ## Pluviais (menu `Pluviais`)
 
-> Em construção. Feito: **2-Cálculo**. Por fazer: 1-Traçado, 3-Dimensionamento, 4-Apagar Rede e 5-Relatório.
+> Em construção. Feitos: 1-Traçado, 2-Cálculo e 4-Apagar Rede. Por fazer: 3-Dimensionamento e 5-Relatório. Testado num só modelo, no Revit 2027.
 
-**2-Cálculo Pluviais** lê as áreas de drenagem, calcula as caleiras, marca a rede e preenche os parâmetros. Não altera a geometria. Sem tubos, calcula só as caleiras.
+| Botão | O que faz | Altera |
+|---|---|---|
+| **1-Traçado Pluviais** | Das caleiras à última caixa: cria logo tubos de queda, caixas e coletores, já dimensionados | **Cria caixas e tubos** |
+| **2-Cálculo Pluviais** | Lê as áreas, calcula as caleiras, marca a rede e preenche os parâmetros. Sem tubos, só as caleiras | Parâmetros |
+| **4-Apagar Rede Pluvial** | Apaga só o que o 1 criou; pode manter as caixas. Caleiras, áreas e última caixa ficam | **Apaga elementos** |
+
+**Ordem: 1 → 2.** Para refazer: 4 → mover caleiras ou caixas → 1 → 2. Rede feita à mão: só o 2.
+
+**Como o botão 1 traça**
+
+- O tubo de queda nasce na caleira. Se ela já estiver na parede exterior, desce a direito; se estiver no beirado, vai a 45° até ao eixo da parede (até 1,50 m).
+- Foge a portas e janelas, até 1 m para o lado; se não conseguir, avisa.
+- Caixas fora de casa, até 15 m, com altura de 5 em 5 cm e no mínimo 0,40 m. Desvia-se das caixas e dos tubos domésticos, que devem estar traçados antes.
+- Coletores entre 1 e 4%, o mais perto possível de 2%. Se for preciso para caber ou para passar por baixo dos domésticos, baixa a última caixa e avisa.
+- `Descarga Terreno` ligado na caleira: o tubo sai da parede 0,20 m acima do solo, sem caixa.
+- Os critérios estão no início do `rpae_pluviais_tracado.py`.
 
 **O que o modelo precisa**
 
@@ -368,7 +383,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 **Contas** (Vítor Pedroso, cap. IV, e DR 23/95)
 
-- Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, criar em *Project Information* `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
+- Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, preencher em *Project Information* (parâmetros no `IDL_SHARED_PARAMETERS.txt`) `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
 - Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
 - Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` a 0 quer dizer que o DN mínimo chega.
 - Coletores: DN125 no mínimo, Ks 100, 1 a 4%.
@@ -408,7 +423,8 @@ Os critérios estão no início do `nuvem_detecao.py`, que não depende do Revit
 
 | Ficheiro | Conteúdo |
 |---|---|
-| `pluviais.py`, `pluviais_marcas.py`, `rpae_pluviais.py` | Pluviais: leitura do modelo, marcas da rede, e regras e fórmulas |
+| `pluviais.py`, `pluviais_marcas.py`, `pluviais_criar.py` | Pluviais: leitura do modelo, marcas da rede e criação de caixas e tubos |
+| `rpae_pluviais.py`, `rpae_pluviais_tracado.py` | Pluviais, sem Revit: regras e fórmulas, e traçado |
 | `classes.py` | Classes comuns: `Pipes`, `WaterPipes` (águas), `SewagePipes` (esgotos), etc. |
 | `rpae.py` | Fórmulas de cálculo, sem dependência do Revit |
 | `RPAE.Panel/Aguas.pulldown/` | Um botão por pasta |

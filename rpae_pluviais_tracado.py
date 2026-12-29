@@ -1,0 +1,478 @@
+# -*- coding: utf-8 -*-
+""" Traçado da rede pluvial, sem Revit: da caleira à parede, sítios das
+caixas, cotas e DN, com desvio da rede doméstica. Metros; pontos (x, y).
+"""
+
+import math
+
+import rpae
+import rpae_esgotos
+import rpae_pluviais as regras
+import rpae_proposta as proposta
+
+distancia = rpae_esgotos.distancia
+
+# ============================================================
+# CRITÉRIOS (alterar aqui)
+# ============================================================
+
+PAREDE_MAX = 1.5         # da caleira ao eixo da parede exterior
+DESVIO_MIN = 0.20        # menos do que isto não leva duas curvas de 45°
+DESVIO_VAO = 1.0         # para o lado, para fugir a uma janela ou porta
+FOLGA_VAO = 0.10         # do eixo do tubo ao limite do vão
+CUSTO_SOB = 8.0          # por metro de pé por baixo da casa
+MALHA = 0.7              # entre sítios possíveis para caixas (m)
+TOCO = 0.15              # troço a prumo à saída da caleira
+LIMITE_PE = 4.0          # do tubo de queda à face da caixa, de preferência
+SAIDA_TERRENO = 0.20     # do solo ao tubo, na descarga direta
+EIXO = 0.07              # do fundo da caixa ao eixo dos tubos
+ALTURA_MIN = proposta.ALTURA_MIN
+PASSO = rpae_esgotos.PASSO_ALTURA
+LAJE = 0.30              # laje térrea
+SOB_LAJE = 0.05
+FOLGA_TUBOS = 0.03       # entre as faces de dois tubos que se cruzam
+FOLGA_CAIXAS = 2 * proposta.MEIA_NOVA + 0.03
+MEIA_DOMESTICA = 0.45
+ABAIXAR_MAX = 0.60       # a última caixa, para passar por baixo dos domésticos
+INCLINACOES = [n / 1000.0 for n in range(10, 41, 5)]
+
+
+# ============================================================
+# DA CALEIRA À PAREDE
+# ============================================================
+
+def _projetar(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    l2 = dx * dx + dy * dy
+    t = 0.0
+    if l2 > 0:
+        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx
+                               + (p[1] - a[1]) * dy) / l2))
+    return (a[0] + t * dx, a[1] + t * dy)
+
+
+def no_vao(p, z, z_fim, vaos):
+    """O vão por onde passaria um tubo a prumo em p, ou None."""
+    for v in vaos:
+        q, larg, z0, z1 = v
+        if z0 < z and z1 > z_fim and distancia(p, q) < larg / 2 + FOLGA_VAO:
+            return v
+    return None
+
+
+def desviar(p, q, w, z, z_fim, vaos, paredes):
+    """
+    O ponto da parede w mais perto de q por onde se desce sem passar em
+    portas nem janelas, ou None. p, z: a caleira.
+    """
+    a, b, esp = w[:3]
+    c = distancia(a, b)
+    if c < 0.01:
+        return None
+    u = ((b[0] - a[0]) / c, (b[1] - a[1]) / c)
+    for n in range(1, int(DESVIO_VAO / 0.05) + 1):
+        for s in (n * 0.05, -n * 0.05):
+            r = (q[0] + u[0] * s, q[1] + u[1] * s)
+            if not [1 for x in paredes if x[3] <= z - 0.8 <= x[4]
+                    and distancia(r, _projetar(r, x[0], x[1])) < 0.03]:
+                continue
+            d = distancia(p, r)
+            if d < DESVIO_MIN or no_vao(r, z, z_fim, vaos):
+                continue
+            # A diagonal tem de acabar acima da verga
+            alto = [v[3] for v in vaos if v[2] < z and v[3] > z_fim
+                    and distancia(r, v[0]) < v[1] / 2 + d + FOLGA_VAO]
+            if alto and z - TOCO - d < max(alto) + FOLGA_VAO:
+                continue
+            return r
+    return None
+
+
+def descida(p, z, paredes, vaos=(), z_fim=-9999.0, raio=0.045):
+    """
+    Onde desce o tubo de queda de uma caleira em p, à cota z.
+    paredes: exteriores, [(a, b, espessura, z0, z1)]; vaos: [(ponto,
+    largura, z0, z1)]; z_fim: até onde desce.
+    Devolve (ponto na parede, parede ou None, aviso).
+    """
+    perto = []
+    for w in paredes:
+        a, b, esp, z0, z1 = w
+        if not z0 <= z - 0.8 <= z1:
+            continue
+        q = _projetar(p, a, b)
+        perto.append((distancia(p, q), q, w))
+    if not perto:
+        return p, None, "sem parede exterior por baixo: desce a direito"
+    d, q, w = min(perto, key=lambda x: x[0])
+    if d > PAREDE_MAX:
+        return p, None, ("a parede exterior mais próxima está a {:.2f} m: "
+                         "desce a direito, à vista".format(d))
+    aviso = ""
+    if d <= max(w[2] / 2 - raio, 0.0):
+        q = p
+    elif d < DESVIO_MIN:
+        q = p
+        aviso = ("está a {:.2f} m do eixo da parede: pouco para o desvio, "
+                 "desce a direito".format(d))
+    v = no_vao(q, z, z_fim, vaos)
+    if v is None:
+        return q, w, aviso
+    r = desviar(p, _projetar(p, w[0], w[1]), w, z, z_fim, vaos, paredes)
+    if r is None:
+        return q, w, ("ATENÇÃO: passa num vão, entre as cotas {:.2f} e {:.2f}, "
+                      "e não há como o desviar. Mudar a caleira de "
+                      "sítio".format(v[2], v[3]))
+    return r, w, ("tubo desviado {:.2f} m para o lado, para não passar num "
+                  "vão entre as cotas {:.2f} e {:.2f}".format(
+                      distancia(q, r), v[2], v[3]))
+
+
+def pontos_descida(p, z, q):
+    """Da caleira até à prumada: toco e diagonal a 45°."""
+    d = distancia(p, q)
+    if d < 0.01:
+        return [(p[0], p[1], z)]
+    return [(p[0], p[1], z), (p[0], p[1], z - TOCO),
+            (q[0], q[1], z - TOCO - d)]
+
+
+# ============================================================
+# TERRENO, com a rede doméstica
+# ============================================================
+
+class Terreno(proposta.Terreno):
+
+    """
+    caixas: [(x, y)] a evitar; tubos: [(a, b, raio)] enterrados, com pontos
+    (x, y, z).
+    """
+
+    def __init__(self, salas, muros, meia, caixas, tubos):
+        proposta.Terreno.__init__(self, salas, muros, meia)
+        self.caixas = list(caixas)
+        self.tubos = tubos
+        # Para escolher sítios bastam os troços a sério, sem os das curvas
+        self._longos = [(a[:2], b[:2], r) for a, b, r in tubos
+                        if distancia(a, b) > 0.4]
+        self._cruza = {}
+        self._sob = {}
+        self._ate = {}
+
+    def faixa(self, passo, raiz):
+        return proposta.Terreno.faixa(self, max(passo, MALHA), raiz)
+
+    def por_baixo(self, a, b):
+        k = (a, b)
+        if k not in self._sob:
+            self._sob[k] = proposta.Terreno.por_baixo(self, a, b)
+        return self._sob[k]
+
+    def livre(self, p):
+        folga = (self.meia + MEIA_DOMESTICA) * 1.2 + 0.05
+        for c in self.caixas:
+            if distancia(p, c) < folga:
+                return False
+        for a, b, r in self.tubos:
+            if (min(a[0], b[0]) - 1 < p[0] < max(a[0], b[0]) + 1
+                    and min(a[1], b[1]) - 1 < p[1] < max(a[1], b[1]) + 1
+                    and rpae_esgotos._dist_ponto_seg(p, a[:2], b[:2])
+                    < self.meia + r + 0.10):
+                return False
+        return proposta.Terreno.livre(self, p)
+
+    def estorvos(self, a, b):
+        """O que o troço encontra da rede doméstica: caixas e tubos."""
+        k = (a, b)
+        if k in self._cruza:
+            return self._cruza[k]
+        x0, x1 = min(a[0], b[0]) - 0.7, max(a[0], b[0]) + 0.7
+        y0, y1 = min(a[1], b[1]) - 0.7, max(a[1], b[1]) + 0.7
+        v = 10.0 * len(self.caixas_no_caminho(a, b))
+        for c, d, r in self._longos:
+            if (c[0] < x0 and d[0] < x0 or c[0] > x1 and d[0] > x1
+                    or c[1] < y0 and d[1] < y0 or c[1] > y1 and d[1] > y1):
+                continue
+            if rpae_esgotos._dist_segs(a, b, c, d) < r + 0.10:
+                v += 0.5
+        self._cruza[k] = v
+        return v
+
+    def caixas_no_caminho(self, a, b):
+        x0, x1 = min(a[0], b[0]) - 0.7, max(a[0], b[0]) + 0.7
+        y0, y1 = min(a[1], b[1]) - 0.7, max(a[1], b[1]) + 0.7
+        return [c for c in self.caixas
+                if x0 < c[0] < x1 and y0 < c[1] < y1
+                and rpae_esgotos._dist_ponto_seg(c, a, b)
+                < MEIA_DOMESTICA * 1.15 + 0.08]
+
+    def muros_cruzados(self, a, b):
+        return (proposta.Terreno.muros_cruzados(self, a, b)
+                + self.estorvos(a, b))
+
+    def destino(self, ponto, limite, pontos, saida):
+        melhor = None
+        for c in pontos:
+            p = pontos[c]
+            k = (ponto, p)
+            v = self._ate.get(k)
+            if v is None:
+                d = distancia(ponto, p)
+                v = d + 5.0 * max(0.0, d - proposta.CAIXA_PEQUENA - limite)
+                # Por baixo da casa só se não houver melhor
+                v += CUSTO_SOB * self.por_baixo(ponto, p)
+                v += 3.0 * self.estorvos(ponto, p)
+                self._ate[k] = v
+            if melhor is not None and v >= melhor[0]:
+                continue
+            if not rpae_esgotos.entra_bem(p, ponto, saida[c]):
+                v += 200.0
+            if melhor is None or v < melhor[0]:
+                melhor = (v, c)
+        return melhor
+
+
+# ============================================================
+# COTAS
+# ============================================================
+
+def _ponto_seg3(p, a, b):
+    u = [b[n] - a[n] for n in range(3)]
+    l2 = sum([x * x for x in u])
+    t = 0.0
+    if l2 > 0:
+        t = max(0.0, min(1.0, sum([(p[n] - a[n]) * u[n]
+                                   for n in range(3)]) / l2))
+    return math.sqrt(sum([(p[n] - a[n] - t * u[n]) ** 2 for n in range(3)]))
+
+
+def dist_segs3(a, b, c, d):
+    """Distância entre dois segmentos no espaço."""
+    u = [b[n] - a[n] for n in range(3)]
+    v = [d[n] - c[n] for n in range(3)]
+    w = [a[n] - c[n] for n in range(3)]
+    uu, uv, vv = [sum([x[n] * y[n] for n in range(3)])
+                  for x, y in ((u, u), (u, v), (v, v))]
+    uw, vw = [sum([x[n] * w[n] for n in range(3)]) for x in (u, v)]
+    r = [_ponto_seg3(a, c, d), _ponto_seg3(b, c, d),
+         _ponto_seg3(c, a, b), _ponto_seg3(d, a, b)]
+    det = uu * vv - uv * uv
+    if det > 1e-9:
+        s, t = (uv * vw - vv * uw) / det, (uu * vw - uv * uw) / det
+        if 0 <= s <= 1 and 0 <= t <= 1:
+            r.append(math.sqrt(sum([(w[n] + s * u[n] - t * v[n]) ** 2
+                                    for n in range(3)])))
+    return min(r)
+
+
+def cotas(pontos, tampas, pai, ordem, soleira_raiz, inclinacoes, minimos):
+    """
+    {caixa: dict(soleira, altura, comprimento, inclinacao)} e o que falta
+    descer na última caixa para a rede caber.
+    """
+    r, falta = {}, 0.0
+    for c in ordem:
+        if pai[c] is None:
+            r[c] = {"soleira": soleira_raiz, "comprimento": 0.0,
+                    "altura": tampas[c] - soleira_raiz, "inclinacao": None}
+            falta = max(falta, minimos.get(c, 0.0) - r[c]["altura"])
+            continue
+        jus = r[pai[c]]["soleira"]
+        comp = distancia(pontos[c], pontos[pai[c]])
+        tubo = max(comp - FOLGA_CAIXAS, 0.1)
+
+        def altura_para(i):
+            return math.floor((tampas[c] - jus - i * tubo) / PASSO
+                              + 1e-6) * PASSO
+
+        altura = altura_para(inclinacoes.get(c, regras.INCLINACAO))
+        funda = altura_para(regras.INCLINACAO_MIN)
+        while (altura + PASSO <= funda + 1e-6 and (
+                tampas[c] - altura - jus > regras.INCLINACAO_MAX * tubo + 1e-6
+                or altura < minimos.get(c, ALTURA_MIN) - 1e-6)):
+            altura += PASSO
+        falta = max(falta, minimos.get(c, ALTURA_MIN) - altura)
+        soleira = tampas[c] - altura
+        r[c] = {"soleira": soleira, "altura": altura, "comprimento": comp,
+                "inclinacao": (soleira - jus) / tubo}
+    return r, falta
+
+
+def segmentos(pontos, pai, cota, quedas, dns=None):
+    """[(nome, a, b, raio)] dos coletores e dos pés dos tubos de queda."""
+    r = []
+    for c in pai:
+        j = pai[c]
+        if j is not None:
+            r.append((c, pontos[c] + (cota[c]["soleira"] + EIXO,),
+                      pontos[j] + (cota[j]["soleira"] + EIXO,),
+                      (dns or {}).get(c, 125) / 2000.0))
+    for i in sorted(quedas):
+        q = quedas[i]
+        c = q["caixa"]
+        z = cota[c]["soleira"] + EIXO
+        r.append((i, q["ponto"] + (z + regras.INCLINACAO * distancia(
+            q["ponto"], pontos[c]),), pontos[c] + (z,), q["dn"] / 2000.0))
+    return r
+
+
+def conflitos(segs, tubos, pares=None):
+    """[(nome, n.º do tubo doméstico)] que se tocam."""
+    r = []
+    for n, (nome, a, b, raio) in enumerate(segs):
+        for m in (range(len(tubos)) if pares is None else pares[n]):
+            c, d, rd = tubos[m]
+            if dist_segs3(a, b, c, d) < raio + rd + FOLGA_TUBOS:
+                r.append((nome, m))
+    return r
+
+
+def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
+                  tubos):
+    """
+    Escolhe a inclinação de cada coletor, de 1 a 4%, para não bater na rede
+    doméstica; sem conflitos, fica o mais perto possível dos 2%.
+    """
+    inc = dict([(c, regras.INCLINACAO) for c in pai if pai[c] is not None])
+    base = cotas(pontos, tampas, pai, ordem, soleira_raiz, inc, minimos)[0]
+    segs = segmentos(pontos, pai, base, quedas)
+    pares = [[m for m, (c, d, rd) in enumerate(tubos)
+              if rpae_esgotos._dist_segs(a[:2], b[:2], c[:2], d[:2])
+              < raio + rd + 0.10] for nome, a, b, raio in segs]
+
+    def avaliar(i):
+        k, falta = cotas(pontos, tampas, pai, ordem, soleira_raiz, i, minimos)
+        n = len(conflitos(segmentos(pontos, pai, k, quedas), tubos, pares))
+        fora = sum([abs(k[c]["inclinacao"] - regras.INCLINACAO) for c in i])
+        demais = sum([max(0.0, k[c]["inclinacao"] - regras.INCLINACAO_MAX)
+                      for c in i])
+        return (1000.0 * max(falta, 0.0) + 100.0 * n + 1000.0 * demais
+                + 10.0 * fora + sum([k[c]["altura"] for c in k]) * 0.1
+                # Acima de 1 m a caixa passa a ser redonda e maior
+                + 0.3 * len([c for c in i if k[c]["altura"] > 1.001]))
+
+    atual = avaliar(inc)
+    for volta in range(3):
+        antes = atual
+        for c in [x for x in ordem if x in inc]:
+            for i in INCLINACOES:
+                t = dict(inc)
+                t[c] = i
+                v = avaliar(t)
+                if v < atual - 1e-9:
+                    inc, atual = t, v
+        if atual > antes - 1e-9:
+            break
+    k, falta = cotas(pontos, tampas, pai, ordem, soleira_raiz, inc, minimos)
+    return k, falta
+
+
+# ============================================================
+# REDE
+# ============================================================
+
+def dimensionar(pai, ordem, cota, quedas, cheia, saida_i=None):
+    """({caixa: l/min}, {caixa: DN}) do coletor que sai de cada caixa."""
+    q = dict([(c, 0.0) for c in pai])
+    for x in quedas.values():
+        q[x["caixa"]] += x["q"]
+    dn = dict([(c, max([regras.DN_MIN_COLETOR] + [
+        x["dn"] for x in quedas.values() if x["caixa"] == c])) for c in pai])
+    for c in reversed(ordem):
+        i = cota[c]["inclinacao"]
+        if i is None:
+            i = saida_i or regras.INCLINACAO
+        if q[c] > 0:
+            dn[c] = max(dn[c], rpae.d_pvc(regras.d_cal(q[c], i, cheia),
+                                          "colector"))
+        j = pai[c]
+        if j is not None:
+            q[j] += q[c]
+            dn[j] = max(dn[j], dn[c])
+    return q, dn
+
+
+def dn_queda(q, limite, minimo=regras.DN_MIN_TQ):
+    """O menor DN em que a água na caleira não passa do limite."""
+    for dn in [90, 110, 125, 160]:
+        if dn >= minimo and regras.altura_agua(
+                q, rpae_esgotos.D_INTERIOR[dn]) <= limite:
+            return dn
+    return 160
+
+
+def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
+           piso0, cheia=False, prefixo="", saida_i=None):
+    """
+    Uma rede, até à caixa raiz.
+    fixas: {id: (x, y)} já no modelo, com a raiz; quedas: {id: dict(ponto,
+    q, dn)}; tampa_de(id, ponto): cota da tampa.
+    Devolve dict com pontos, pai, ordem, saidas, tampas, cotas, q, dn e as
+    quedas com a sua caixa.
+    """
+    r = {"raiz": raiz, "mudou": 0.0}
+    if quedas:
+        alcance = ((piso0 - ALTURA_MIN) - (tampa_de(raiz, fixas[raiz])
+                   - altura_raiz)) / (regras.INCLINACAO * 1.1)
+        pontos = proposta.propor_caixas(
+            fixas, raiz, saida_raiz,
+            [(q["ponto"], LIMITE_PE) for q in quedas.values()], [], terreno,
+            max(alcance, 1.0))
+    else:
+        pontos = dict(fixas)
+    nomes = dict([(c, c if c in fixas else prefixo + c) for c in pontos])
+    pontos = dict([(nomes[c], pontos[c]) for c in pontos])
+    pai, ordem, saidas, custo = proposta.ligar(pontos, raiz, saida_raiz,
+                                               terreno)
+    tampas = dict([(c, tampa_de(c, pontos[c])) for c in pontos])
+    minimos = {}
+    for q in quedas.values():
+        c = q["caixa"] = terreno.destino(q["ponto"], LIMITE_PE, pontos,
+                                         saidas)[1]
+        q["sob"] = terreno.por_baixo(q["ponto"], pontos[c])
+        if q["sob"] > 0.6:
+            # O pé vai por baixo da laje: a caixa tem de ser funda
+            z = (piso0 - LAJE - SOB_LAJE - q["dn"] / 2000.0
+                 - regras.INCLINACAO * distancia(q["ponto"], pontos[c]))
+            minimos[c] = max(minimos.get(c, ALTURA_MIN),
+                             math.ceil((tampas[c] - z + EIXO) / PASSO - 1e-6)
+                             * PASSO)
+
+    def com(mais):
+        k, falta = acertar_cotas(
+            pontos, tampas, pai, ordem, tampas[raiz] - altura_raiz - mais,
+            quedas, minimos, terreno.tubos)
+        dns = dimensionar(pai, ordem, k, quedas, cheia, saida_i)[1]
+        return k, falta, conflitos(
+            segmentos(pontos, pai, k, quedas, dns), terreno.tubos)
+
+    for volta in range(6):
+        cota, falta, maus = com(r["mudou"])
+        if falta < 0.001:
+            break
+        r["mudou"] += math.ceil(falta / PASSO - 1e-6) * PASSO
+    # Se ainda bater na rede doméstica, passar por baixo: a última caixa
+    # desce até ABAIXAR_MAX
+    n = 1
+    while maus and falta < 0.001 and n * PASSO <= ABAIXAR_MAX + 1e-6:
+        k, f, m = com(r["mudou"] + n * PASSO)
+        if f < 0.001 and len(m) < len(maus):
+            cota, maus = k, m
+            r["para_passar"] = n * PASSO
+        n += 1
+    r["mudou"] += r.get("para_passar", 0.0)
+    q, dn = dimensionar(pai, ordem, cota, quedas, cheia, saida_i)
+    caixas = []
+    for c in pai:
+        if pai[c] is not None and terreno.caixas_no_caminho(
+                pontos[c], pontos[pai[c]]):
+            caixas.append(c)
+    for i in quedas:
+        if terreno.caixas_no_caminho(quedas[i]["ponto"],
+                                     pontos[quedas[i]["caixa"]]):
+            caixas.append(i)
+    r.update({"pontos": pontos, "pai": pai, "ordem": ordem,
+              "saidas": saidas, "tampas": tampas, "cotas": cota, "q": q,
+              "dn": dn, "quedas": quedas, "falta": falta,
+              "conflitos": maus, "contra_caixas": caixas})
+    return r

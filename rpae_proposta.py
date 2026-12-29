@@ -656,6 +656,10 @@ class Terreno(object):
             self._livre[k] = self.livre((k[0] / 10.0, k[1] / 10.0))
         return self._livre[k]
 
+    def destino(self, ponto, limite, pontos, saida):
+        """(custo, caixa) de um tubo de queda. A rede pluvial tem outro."""
+        return destino(ponto, limite, pontos, saida)
+
     def muros_cruzados(self, a, b):
         """Quantos muros e paredes soltas o troço atravessa."""
         def lado(p, q, r):
@@ -869,7 +873,7 @@ def _avaliar(pontos, raiz, saida_raiz, quedas, ramais, ter, alcance):
                 total += 100.0 * max(0.0, ENTRE_CAIXAS - regras.distancia(
                     pontos[c], pontos[j]))
     for p, limite in quedas:
-        total += destino(p, limite, pontos, saida)[0]
+        total += ter.destino(p, limite, pontos, saida)[0]
     for p in ramais:
         total += 1.5 * destino(p, None, pontos, saida)[0]
     return total

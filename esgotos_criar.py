@@ -59,10 +59,10 @@ def boca(e, ponto):
 
 class Rede(object):
 
-    def __init__(self, doc):
+    def __init__(self, doc, sistema=esg.SISTEMA):
         self.doc = doc
         self.tipo = por_nome(doc, PipeType, TIPO_TUBO)
-        self.sistema = por_nome(doc, PipingSystemType, esg.SISTEMA)
+        self.sistema = por_nome(doc, PipingSystemType, sistema)
         self.feitos = []        # (tubo, sentido) para conferir
         self.desvios = []       # acertos de posição dos tês (m)
 

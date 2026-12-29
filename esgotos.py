@@ -43,6 +43,8 @@ NOMES_SALAS = {}
 
 # Identifica a marca que o botão 1 deixa no que cria, para o 4 o apagar
 GUID_CRIADO = "5b0f6c1e-7a2d-4c53-9f38-1e86233a0c41"
+# A da rede pluvial é outra, para cada botão 4 só apagar a sua
+GUID_PLUVIAL = "e2c94a77-1f6b-4d08-b3a5-90d7c81f5e26"
 
 PE = 0.3048
 
@@ -564,28 +566,29 @@ class Avisos(IFailuresPreprocessor):
         return resultado
 
 
-def _esquema():
+def _esquema(guid=GUID_CRIADO):
     from Autodesk.Revit.DB import ExtensibleStorage as ES
     from System import Guid, String
-    g = Guid(GUID_CRIADO)
+    g = Guid(guid)
     esquema = ES.Schema.Lookup(g)
     if esquema is None:
         b = ES.SchemaBuilder(g)
         b.SetReadAccessLevel(ES.AccessLevel.Public)
         b.SetWriteAccessLevel(ES.AccessLevel.Public)
-        b.SetSchemaName("iDEALab_Esgotos")
+        b.SetSchemaName("iDEALab_Esgotos" if guid == GUID_CRIADO
+                        else "iDEALab_Pluviais")
         b.AddSimpleField("Origem", String)
         esquema = b.Finish()
     return ES, esquema
 
 
-def marcar_criado(e, guia=""):
+def marcar_criado(e, guia="", guid=GUID_CRIADO):
     """
     Marca invisível: foi o botão 1 que criou este elemento. guia: o texto
     da guia que lhe deu origem, para o botão 4 a repor.
     """
     from System import String
-    ES, esquema = _esquema()
+    ES, esquema = _esquema(guid)
     dados = ES.Entity(esquema)
     dados.Set[String]("Origem", "1-Tracado" + ("|" + guia if guia else ""))
     e.SetEntity(dados)
@@ -599,12 +602,12 @@ def origem(e):
     return dados.Get[String]("Origem") if dados.IsValid() else ""
 
 
-def criados(doc):
+def criados(doc, guid=GUID_CRIADO):
     """Os elementos criados pelo botão 1, e só esses."""
     from System import Guid
-    ES, esquema = _esquema()
+    ES, esquema = _esquema(guid)
     return list(FilteredElementCollector(doc).WhereElementIsNotElementType()
-                .WherePasses(ES.ExtensibleStorageFilter(Guid(GUID_CRIADO))))
+                .WherePasses(ES.ExtensibleStorageFilter(Guid(guid))))
 
 
 def executar(doc, nome, funcao):
