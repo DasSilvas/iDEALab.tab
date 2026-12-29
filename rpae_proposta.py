@@ -1132,7 +1132,7 @@ def marca(prefixo, n):
     return "{}.{:02d}".format(prefixo, n)
 
 
-def numerar_quedas(marcas, ordem):
+def numerar_quedas(marcas, ordem, prefixo="TQ"):
     """
     marcas: {id: marca atual ou ""}; ordem: ids pela ordem pretendida.
     Quem já tem uma marca TQ.nn única fica com ela.
@@ -1140,15 +1140,16 @@ def numerar_quedas(marcas, ordem):
     r, usados = {}, set()
     for i in ordem:
         m = marcas.get(i) or ""
-        if m.startswith("TQ.") and m[3:].isdigit() and m not in usados:
+        if (m.startswith(prefixo + ".") and m[len(prefixo) + 1:].isdigit()
+                and m not in usados):
             r[i] = m
             usados.add(m)
     n = 1
     for i in ordem:
         if i in r:
             continue
-        while marca("TQ", n) in usados:
+        while marca(prefixo, n) in usados:
             n += 1
-        r[i] = marca("TQ", n)
+        r[i] = marca(prefixo, n)
         usados.add(r[i])
     return r

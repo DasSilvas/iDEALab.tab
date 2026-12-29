@@ -17,6 +17,11 @@ from Autodesk.Revit.DB.Plumbing import Pipe, PipeSystemType
 SISTEMA = "Sanitary"         # nome do tipo de sistema dos esgotos
 SISTEMA_PLUVIAL = "Pluvial"  # ignorado nas caixas
 
+# Rede pluvial, que os botões dos domésticos ignoram: as famílias com nome
+# começado por EP e tudo o que tenha este Sim/Não ligado
+PREFIXO_PLUVIAL = "EP "
+PARAM_PLUVIAL = "Pluvial"
+
 # Uma família é caixa se o nome tiver uma destas palavras
 NOMES_CAIXA = ["Camara_Inspeccao", "Caixa"]
 
@@ -89,16 +94,28 @@ def e_caixa(elemento):
     return any([n in nome for n in NOMES_CAIXA])
 
 
+def e_pluvial(elemento):
+    """Caleira, descarga ou caixa da rede pluvial."""
+    try:
+        if nome_familia(elemento).startswith(PREFIXO_PLUVIAL):
+            return True
+    except:
+        pass
+    return marcado(elemento, PARAM_PLUVIAL)
+
+
 def obter_caixas(doc):
+    """Caixas dos esgotos domésticos."""
     return [f for f in obter(doc, BuiltInCategory.OST_PlumbingFixtures)
-            if e_caixa(f)]
+            if e_caixa(f) and not e_pluvial(f)]
 
 
 def obter_aparelhos(doc):
     """Aparelhos sanitários com pelo menos um conector de esgoto."""
     lista = []
     for f in obter(doc, BuiltInCategory.OST_PlumbingFixtures):
-        if not e_caixa(f) and conector_esgoto(f) is not None:
+        if (not e_caixa(f) and not e_pluvial(f)
+                and conector_esgoto(f) is not None):
             lista.append(f)
     return lista
 
@@ -321,9 +338,10 @@ def ramal_do_aparelho(aparelho):
     return ramal
 
 
-def ligacoes_caixa(doc, caixa):
+def ligacoes_caixa(doc, caixa, so_sistema=None):
     """
-    (saídas, entradas) de uma caixa.
+    (saídas, entradas) de uma caixa. Entradas: as do sistema pedido ou, sem
+    ele, todas menos as pluviais.
     Saída: tubo ligado ao conector da caixa.
     Entradas: tubos que só tocam na caixa, sem estarem ligados a ela.
     """
@@ -354,7 +372,9 @@ def ligacoes_caixa(doc, caixa):
         return False
 
     entradas = [t for t in tocam if isinstance(t, Pipe)
-                and t.Id not in ids and sistema(t) != SISTEMA_PLUVIAL
+                and t.Id not in ids
+                and (sistema(t) == so_sistema if so_sistema
+                     else sistema(t) != SISTEMA_PLUVIAL)
                 and acaba_aqui(t)]
     return saidas, entradas
 
@@ -471,13 +491,13 @@ def marca_de(e):
         BuiltInParameter.ALL_MODEL_MARK).AsString() or ""
 
 
-def nome_queda(tubos):
+def nome_queda(tubos, prefixo="TQ"):
     """
     TQ.nn de um tubo de queda: o Troço ou, se faltar, o Mark, onde se
     escrevia antes. "" se não tiver nenhum.
     """
     for m in [troco(t) for t in tubos] + [marca_de(t) for t in tubos]:
-        if m.startswith("TQ.") and m[3:].isdigit():
+        if m.startswith(prefixo + ".") and m[len(prefixo) + 1:].isdigit():
             return m
     return ""
 

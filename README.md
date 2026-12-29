@@ -346,6 +346,37 @@ Para anular um script, usar Ctrl+Z no Revit.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
+## Pluviais (menu `Pluviais`)
+
+> Em construção. Feito: **2-Cálculo**. Por fazer: 1-Traçado, 3-Dimensionamento, 4-Apagar Rede e 5-Relatório.
+
+**2-Cálculo Pluviais** lê as áreas de drenagem, calcula as caleiras, marca a rede e preenche os parâmetros. Não altera a geometria. Sem tubos, calcula só as caleiras.
+
+**O que o modelo precisa**
+
+| O quê | Como |
+|---|---|
+| Áreas | Area Plan com nome a começar por `EP_Drenar`; uma área por caleira, até ao beirado |
+| Caleira | Família `EP FVPS - Descarga Caleira`, uma dentro de cada área, onde nasce o tubo de queda |
+| Type da caleira | `Caleira_Diametro` (meia cana) ou `Caleira_Largura` e `Caleira_Altura` (retangular, com diâmetro 0), e `Ks` |
+| Instância da caleira | `Caudal` (associado aos Fixture Units do conector), `Area Drenada`, `Altura Água`, `Capacidade` e `Inclinacao` em % (0 conta como 1%) |
+| Caixas | As dos esgotos, com `Pluvial` ligado. A última tem `Caixa de Ramal` ou `Descarga Terreno` |
+| Tubo direto ao terreno | `Descarga Terreno` ligado na caleira |
+| Tubos | Sistema `Pluvial`, com os mesmos parâmetros dos esgotos |
+
+**Marcas:** EP.nn nas caixas e no `Troço` dos coletores, TQP.nn nos tubos de queda e no nome da área, RNP.nn nos ramais não individuais.
+
+**Contas** (Vítor Pedroso, cap. IV, e DR 23/95)
+
+- Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, criar em *Project Information* `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
+- Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
+- Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` a 0 quer dizer que o DN mínimo chega.
+- Coletores: DN125 no mínimo, Ks 100, 1 a 4%.
+
+**Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado.
+
+Os critérios estão no início do `rpae_pluviais.py`; os nomes, no início do `pluviais.py`.
+
 ## Nuvem de pontos (painel `WIP`, botão `Nuvem de Pontos`)
 
 > Em desenvolvimento. Testado só com um edifício simulado, fora do Revit. Falta correr no Revit com uma nuvem real: usar sempre uma cópia do modelo.
@@ -377,6 +408,7 @@ Os critérios estão no início do `nuvem_detecao.py`, que não depende do Revit
 
 | Ficheiro | Conteúdo |
 |---|---|
+| `pluviais.py`, `pluviais_marcas.py`, `rpae_pluviais.py` | Pluviais: leitura do modelo, marcas da rede, e regras e fórmulas |
 | `classes.py` | Classes comuns: `Pipes`, `WaterPipes` (águas), `SewagePipes` (esgotos), etc. |
 | `rpae.py` | Fórmulas de cálculo, sem dependência do Revit |
 | `RPAE.Panel/Aguas.pulldown/` | Um botão por pasta |

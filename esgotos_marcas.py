@@ -44,7 +44,14 @@ def _lista(tubos):
 
 class Marcas(object):
 
-    """Primeiro lê e decide tudo (ler); só depois escreve (escrever)."""
+    """
+    Primeiro lê e decide tudo (ler); só depois escreve (escrever). A rede
+    pluvial usa a mesma leitura, com outros nomes: ver pluviais_marcas.py.
+    """
+
+    SISTEMA = esg.SISTEMA
+    CAIXA, QUEDA, RAMAL = "ED", "TQ", "RNI"
+    PRUMADA = PRUMADA_MIN
 
     def __init__(self, doc, tubos, caixas):
         self.doc = doc
@@ -99,10 +106,26 @@ class Marcas(object):
             if self.jus[e.Id] is not None:
                 self.conta[self.jus[e.Id]] += self.conta[e.Id]
 
+    def _entradas(self, caixa):
+        return esg.ligacoes_caixa(self.doc, caixa)[1]
+
+    def _finais(self, caixas):
+        """Caixas onde a rede pode acabar."""
+        finais = esg.caixas_finais(caixas)
+        if len(finais) > 1:
+            raise Exception("Há {} caixas com {} ligado. Só pode haver "
+                            "uma.".format(len(finais), esg.PARAM_FINAL))
+        return finais
+
+    def _aviso_solto(self, tubo):
+        self.avisos.append(
+            "o tubo {} acaba solto: o que lá chega não vai ter a "
+            "nenhuma caixa".format(tubo.Id))
+
     def _arvores(self):
         for c in self.caixas.values():
-            for t in esg.ligacoes_caixa(self.doc, c)[1]:
-                if t.Id not in self.jus and esg.sistema(t) == esg.SISTEMA:
+            for t in self._entradas(c):
+                if t.Id not in self.jus and esg.sistema(t) == self.SISTEMA:
                     self._arvore(t, c.Id)
         # O que não chega a uma caixa acaba na ponta livre mais baixa
         soltos = []
@@ -118,9 +141,7 @@ class Marcas(object):
             deles = [c for c in self.pai if self.pai[c][0] is None
                      and self.raiz.get(self.pai[c][1]) == t.Id]
             if not deles:
-                self.avisos.append(
-                    "o tubo {} acaba solto: o que lá chega não vai ter a "
-                    "nenhuma caixa".format(t.Id))
+                self._aviso_solto(t)
         presos = [t for t in self.tubos if t.Id not in self.jus]
         if presos:
             self.avisos.append("tubos que não consegui seguir, sem ponta livre "
@@ -163,11 +184,8 @@ class Marcas(object):
         pontos = dict([(c, (self.caixas[c].Location.Point.X * PE,
                             self.caixas[c].Location.Point.Y * PE))
                        for c in minhas])
-        finais = [c.Id for c in esg.caixas_finais(
+        finais = [c.Id for c in self._finais(
             [self.caixas[c] for c in minhas])]
-        if len(finais) > 1:
-            raise Exception("Há {} caixas com {} ligado. Só pode haver "
-                            "uma.".format(len(finais), esg.PARAM_FINAL))
         ultimas = sorted([c for c in minhas if pai[c] is None],
                          key=lambda c: (c in finais, -pontos[c][1]))
         ordem = []
@@ -178,7 +196,7 @@ class Marcas(object):
                 ", ".join([str(c) for c in minhas if c not in ordem])))
         self.ordem = ordem
         for n, c in enumerate(ordem):
-            self.marca[c] = proposta.marca("ED", n + 1)
+            self.marca[c] = proposta.marca(self.CAIXA, n + 1)
         if finais and pai[finais[0]] is not None:
             self.avisos.append("a caixa de ramal, {}, descarrega na {}: não é "
                                "a última".format(self.marca[finais[0]],
@@ -201,7 +219,7 @@ class Marcas(object):
         grupos = []
         for t in sorted(aprumo, key=lambda t: -self.conta[t.Id]):
             meu = esg.tipo_tubo(t) == "TQ"
-            if not meu and _comprimento(t) < PRUMADA_MIN:
+            if not meu and _comprimento(t) < self.PRUMADA:
                 continue
             p = _planta(t)
             if [g for g in grupos if g["raiz"] == self.raiz[t.Id]
@@ -254,7 +272,7 @@ class Marcas(object):
                         d["todos"].append(t)
             for t in d["todos"]:
                 self.tq[t.Id] = None
-            d["marca"] = esg.nome_queda(d["todos"])
+            d["marca"] = esg.nome_queda(d["todos"], self.QUEDA)
             d["caixa"] = self.entra[d["raiz"]]
 
         def ordem(n):
@@ -264,7 +282,8 @@ class Marcas(object):
 
         chaves = sorted(range(len(donos)), key=ordem)
         marcas = proposta.numerar_quedas(
-            dict([(n, donos[n]["marca"]) for n in chaves]), chaves)
+            dict([(n, donos[n]["marca"]) for n in chaves]), chaves,
+            self.QUEDA)
         for n in chaves:
             for t in donos[n]["todos"]:
                 self.tq[t.Id] = marcas[n]
@@ -293,14 +312,15 @@ class Marcas(object):
         atuais = {}
         for b in grupos:
             nomes = set([esg.troco(t) for t in grupos[b]])
-            if len(nomes) == 1 and _marca_valida(list(nomes)[0], "RNI"):
+            if len(nomes) == 1 and _marca_valida(
+                    list(nomes)[0], self.RAMAL):
                 atuais[b] = list(nomes)[0]
-        certos = sorted([proposta.marca("RNI", n + 1)
+        certos = sorted([proposta.marca(self.RAMAL, n + 1)
                          for n in range(len(grupos))])
         if sorted(atuais.values()) != certos:
             ordem = sorted(grupos, key=lambda b: (
                 destino(b)[0] != "TQ", destino(b)[1], -_z(meus[b])))
-            atuais = dict([(b, proposta.marca("RNI", n + 1))
+            atuais = dict([(b, proposta.marca(self.RAMAL, n + 1))
                            for n, b in enumerate(ordem)])
         self.grupos_rni = dict([(atuais[b], destino(b)[1]) for b in grupos])
         for b in grupos:
