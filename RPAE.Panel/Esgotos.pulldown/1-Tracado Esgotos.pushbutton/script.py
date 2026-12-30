@@ -39,9 +39,11 @@ import esgotos as esg
 import esgotos_arq as arq
 import esgotos_criar as criador
 import esgotos_guias as guias
+import pluviais as plu
 import rpae
 import rpae_esgotos as regras
 import rpae_guias
+import rpae_pluviais_tracado as outra_rede
 import rpae_proposta as proposta
 
 ESTILO = "ESG_Tracado"       # linhas apagadas e refeitas a cada execução
@@ -778,6 +780,83 @@ def nome_ramal(x, cima):
     return x["marca"] or "{} (id {})".format(cima[i]["nome"], i)
 
 
+def rede_pluvial(piso0):
+
+    """(centros das caixas, tubos enterrados) dos pluviais já no modelo."""
+
+    tubos = []
+    for t in plu.tubos(doc):
+        o = [(c.Origin.X * PE, c.Origin.Y * PE, c.Origin.Z * PE)
+             for c in esg.conectores(t)]
+        if len(o) == 2 and min(o[0][2], o[1][2]) < piso0:
+            tubos.append((o[0], o[1], t.Diameter * PE / 2))
+    return [metros(c.Location.Point) for c in plu.caixas(doc)], tubos
+
+
+def por_baixo_dos_pluviais(d):
+
+    """
+    Os domésticos passam por baixo dos pluviais, sempre que possível: acerta
+    as cotas e, se for preciso descer a caixa de ramal, diz quanto. Avisa do
+    que ainda bater ou passar por cima.
+    """
+
+    d["abaixar"] = 0.0
+    tubos = getattr(d["terreno"], "tubos", [])
+    if not tubos:
+        return
+
+    # Tudo o que vai enterrado até uma caixa: tubos de queda e aparelhos
+    nome = dict(d["marca"])
+    pes = {}
+    for i, q in d["quedas"].items():
+        pes[i] = {"ponto": q["ponto"], "dn": q["dn"], "caixa": q["caixa"]}
+        nome[i] = q["marca"]
+    for i, a in d["baixo"].items():
+        k = "ap {}".format(i)
+        pes[k] = {"ponto": a["ponto"], "dn": dn_individual(a),
+                  "caixa": a["caixa"]}
+        nome[k] = "{} (id {})".format(a["nome"], i)
+    raiz = d["cotas"][d["final"]]["soleira"]
+    dns = dict([(c, 160) for c in d["pai"]])
+
+    def maus(cotas):
+        s = outra_rede.segmentos(d["pontos"], d["pai"], cotas, pes, dns)
+        return (sorted(set([n for n, m in outra_rede.conflitos(s, tubos)])),
+                sorted(set([n for n, m in outra_rede.trocados(
+                    s, tubos, outra_rede.ABAIXO)])))
+
+    def conta(m):
+        return len(m[0]), len(m[1])
+
+    atual = maus(d["cotas"])
+    # As alturas de uma rede já ligada não se mudam. A caixa de ramal pode
+    # ter o tubo até à rua
+    if conta(atual) != (0, 0) and not [
+            1 for c, e in d["elementos"].items()
+            if c != d["final"] and esg.ligacoes_caixa(doc, e)[0]]:
+        # Cabendo com esta altura, é só acertar as inclinações
+        k, falta = outra_rede.acertar_cotas(
+            d["pontos"], d["tampas"], d["pai"], d["ordem"], raiz, pes, {},
+            tubos, outra_rede.ABAIXO, dns)
+        if falta < 0.001 and conta(maus(k)) < conta(atual):
+            d["cotas"], atual = k, maus(k)
+        if conta(atual) != (0, 0):
+            x = outra_rede.escolher_cotas(
+                d["pontos"], d["tampas"], d["pai"], d["ordem"], raiz, pes, {},
+                tubos, outra_rede.ABAIXO, 0.0, outra_rede.ABAIXAR_MAX, dns)
+            if x["falta"] < 0.001 and conta(maus(x["cotas"])) < conta(atual):
+                d["abaixar"] = x["mudou"]
+
+    for i in atual[0]:
+        d["problemas"].append("{}: bate num tubo pluvial. Ver em 3D".format(
+            nome[i]))
+    for i in atual[1]:
+        if i not in atual[0]:
+            avisos.append("{}: passa por cima de um tubo pluvial".format(
+                nome[i]))
+
+
 def propor(altura_nova=None):
 
     """altura_nova: altura a dar à caixa de ramal, em vez da que tem."""
@@ -856,7 +935,11 @@ def propor(altura_nova=None):
 
     # Caixas
     if "terreno" not in lido:
-        lido["terreno"] = proposta.Terreno(salas0, muros, proposta.MEIA_NOVA)
+        ep, tubos_ep = rede_pluvial(piso0)
+        lido["terreno"] = (outra_rede.ComOutraRede(
+            salas0, muros, proposta.MEIA_NOVA, ep, tubos_ep)
+            if ep or tubos_ep
+            else proposta.Terreno(salas0, muros, proposta.MEIA_NOVA))
     terreno = lido["terreno"]
     if quedas:
         for a in cima.values():
@@ -1048,7 +1131,7 @@ def propor(altura_nova=None):
                       "queda está longe do exterior. Tampa estanque; confirmar "
                       "o sítio".format(marca[c], s["nome"] if s else "?"))
 
-    return {"dentro": dentro, "guias": prontas, "problemas": problemas,
+    d = {"dentro": dentro, "guias": prontas, "problemas": problemas,
             "todos": todos, "baixo": baixo, "cima": cima, "piso0": piso0,
             "elementos": elementos, "final": final, "pontos": pontos,
             "tampas": tampas, "pai": pai, "saidas": saidas, "cotas": cotas,
@@ -1056,7 +1139,9 @@ def propor(altura_nova=None):
             "terreno": terreno, "publica": publica,
             "quedas": quedas, "ordem_q": ordem_q, "ramais": ramais,
             "parede": parede, "motivos": motivos, "sanitas": sanitas,
-            "casa": casa, "cotas_cima": cotas_cima}
+            "casa": casa, "cotas_cima": cotas_cima, "ordem": ordem}
+    por_baixo_dos_pluviais(d)
+    return d
 
 
 # ============================================================
@@ -2406,7 +2491,16 @@ def altura_em_falta(d):
     demais = (ligacao is not None and ligacao[1]
               > regras.INCLINACAO_MAX + 0.0002)
 
-    if cabe and not demais:
+    # Só se der para descer é que vale a pena passar por baixo dos pluviais
+    passar = d.get("abaixar", 0.0) if cabe else 0.0
+    if passar and d["publica"] is not None:
+        fundo = (d["publica"].Location.Point.Z * PE
+                 - esg.altura_caixa(doc, d["publica"]))
+        if (d["cotas"][final]["soleira"] - passar - fundo
+                < regras.INCLINACAO_MIN * ligacao[0]):
+            passar = 0.0
+
+    if cabe and not demais and not passar:
         return None, None, True
 
     # Também os ramais têm de passar por baixo da laje
@@ -2414,7 +2508,7 @@ def altura_em_falta(d):
         falta = max(falta, a["z"] + 0.125 + proposta.SOB_LAJE
                     - (d["piso0"] - LAJE))
 
-    minima, maxima = altura + falta, None
+    minima, maxima = altura + max(falta, passar), None
 
     if d["publica"] is not None:
         p, L = d["publica"].Location.Point, ligacao[0]
@@ -2425,10 +2519,16 @@ def altura_em_falta(d):
 
     passo = regras.PASSO_ALTURA
     minima = math.ceil(minima / passo - 1e-6) * passo
-    if cabe:
+    if cabe and not demais:
+        texto = ("Para passar por baixo da rede pluvial, mudar a altura da "
+                 "caixa de ramal de {:.2f} para {:.2f} m".format(
+                     altura, minima))
+    elif cabe:
         texto = ("O tubo da caixa de ramal até à caixa pública fica com "
                  "{:.1f}%, acima de 4%. Mudar a altura da caixa de {:.2f} "
-                 "para {:.2f} m".format(ligacao[1] * 100, altura, minima))
+                 "para {:.2f} m{}".format(
+                     ligacao[1] * 100, altura, minima, ", também para passar "
+                     "por baixo da rede pluvial" if passar else ""))
     else:
         texto = ("A caixa de ramal tem {:.2f} m de altura e a rede não cabe. "
                  "Mudar o type para {:.2f} m".format(altura, minima))

@@ -101,6 +101,7 @@ class Criador(object):
             if desvio.GetLength() > 0.001:
                 ElementTransformUtils.MoveElement(doc, e.Id, desvio)
             por(e, esg.PARAM_PLUVIAL, 1)
+            por(e, "Caudal acumulado", 0.0)
         elif e.GetTypeId() != t.Id:
             e.ChangeTypeId(t.Id)
         por(e, "Diâmetro", dn / 304.8)

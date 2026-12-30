@@ -815,22 +815,30 @@ def ligar(pontos, raiz, saida_raiz, ter):
     """Árvore de caixas: {id: caixa a jusante}, ordem e custo."""
     pai, ordem, total = {raiz: None}, [raiz], 0.0
     saida = {raiz: saida_raiz}
-    while len(ordem) < len(pontos):
+    # A melhor ligação de cada caixa por ligar: só muda com a última entrada
+    faltam = [c for c in pontos if c != raiz]
+    melhores, j = {}, raiz
+    while faltam:
         melhor = None
-        for c in pontos:
-            if c in pai:
-                continue
-            for j in ordem:
+        for c in faltam:
+            v = ter.custos.get((pontos[c], pontos[j]))
+            if v is None:
                 v = _custo_coletor(ter, pontos[c], pontos[j])
+            x = melhores.get(c)
+            if x is None or v < x[0]:
                 if not regras.entra_bem(pontos[j], pontos[c], saida[j]):
                     v += 200.0
-                if melhor is None or v < melhor[0]:
-                    melhor = (v, c, j)
-        v, c, j = melhor
-        pai[c] = j
+                if x is None or v < x[0]:
+                    x = melhores[c] = (v, j)
+            if melhor is None or x[0] < melhor[0]:
+                melhor = (x[0], c, x[1])
+        v, c, k = melhor
+        pai[c] = k
         ordem.append(c)
-        saida[c] = (pontos[j][0] - pontos[c][0], pontos[j][1] - pontos[c][1])
+        faltam.remove(c)
+        saida[c] = (pontos[k][0] - pontos[c][0], pontos[k][1] - pontos[c][1])
         total += v
+        j = c
     return pai, ordem, saida, total
 
 

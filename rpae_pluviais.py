@@ -125,16 +125,22 @@ def altura_agua(q, d_interior):
     return b
 
 
-def d_cal_tq(q, h):
+def d_cal_tq(q, limite):
     """
-    Diâmetro interior, em mm, para o caudal q com h metros de água. Com
-    pouco caudal a fórmula dá zero ou menos: conta o DN mínimo.
+    O diâmetro interior mínimo, em mm, para lá entrar o caudal q sem a água
+    passar do limite da caleira nem do próprio diâmetro, que é até onde vão
+    as tabelas do VP (p. 373).
     """
-    if q <= 0 or h <= 0:
+    if q <= 0:
         return 0.0
-    d = ((q / 60000.0 / (math.pi * h * math.sqrt(2 * G * h)) - BETA * h)
-         / ALFA)
-    return max(0.0, d * 1000)
+    a, b = 1.0, 1000.0
+    for n in range(60):
+        m = (a + b) / 2.0
+        if caudal_tq(m, min(limite, m / 1000.0)) < q:
+            a = m
+        else:
+            b = m
+    return b
 
 
 # ============================================================
@@ -257,30 +263,40 @@ def _de_um_lado(pontos, p, d):
     return area(r) if len(r) > 2 else 0.0
 
 
-def lado_maior(p, contornos, outras):
+def beirado(p, contornos, outras):
     """
-    (parte da área que chega à caleira pelo lado com mais água, de 0,5 a 1;
-    aviso ou ""). A caleira corre pelo lado exterior da área mais próximo:
-    a área corta-se em p, na perpendicular a esse lado.
-    contornos: o de fora e, se houver, os buracos. outras: contornos das
-    outras áreas.
+    O lado (a, b) da área por onde corre a caleira: o exterior, sem outra
+    área encostada, mais próximo de p. None se não houver.
     """
     candidatos = sorted([(dist_lado(p, a, b), a, b)
                          for a, b in lados(contornos[0])],
                         key=lambda x: x[0])
     for dist, a, b in candidatos:
         if dist > BEIRADO_MAX:
-            break
-        if _exterior((a, b), outras) < 0.5:
-            continue
-        c = math.hypot(b[0] - a[0], b[1] - a[1])
-        d = ((b[0] - a[0]) / c, (b[1] - a[1]) / c)
-        total = area(contornos[0]) - sum([area(x) for x in contornos[1:]])
-        parte = (_de_um_lado(contornos[0], p, d)
-                 - sum([_de_um_lado(x, p, d) for x in contornos[1:]])) / total
-        return min(1.0, max(parte, 1 - parte)), ""
-    return 1.0, ("sem beirado a menos de {:.2f} m: caleira verificada com a "
-                 "água toda de um só lado".format(BEIRADO_MAX))
+            return None
+        if _exterior((a, b), outras) >= 0.5:
+            return a, b
+    return None
+
+
+def lado_maior(p, contornos, outras):
+    """
+    (parte da área que chega à caleira pelo lado com mais água, de 0,5 a 1;
+    aviso ou ""). A área corta-se em p, na perpendicular ao beirado.
+    contornos: o de fora e, se houver, os buracos. outras: contornos das
+    outras áreas.
+    """
+    x = beirado(p, contornos, outras)
+    if x is None:
+        return 1.0, ("sem beirado a menos de {:.2f} m: caleira verificada com "
+                     "a água toda de um só lado".format(BEIRADO_MAX))
+    a, b = x
+    c = math.hypot(b[0] - a[0], b[1] - a[1])
+    d = ((b[0] - a[0]) / c, (b[1] - a[1]) / c)
+    total = area(contornos[0]) - sum([area(x) for x in contornos[1:]])
+    parte = (_de_um_lado(contornos[0], p, d)
+             - sum([_de_um_lado(x, p, d) for x in contornos[1:]])) / total
+    return min(1.0, max(parte, 1 - parte)), ""
 
 
 def associar(caleiras, areas):

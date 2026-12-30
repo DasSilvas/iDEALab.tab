@@ -342,7 +342,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Piso térreo: cada aparelho vai a direito até à caixa, sem curvas. As guias de RNI não se aplicam aqui.
 - Não vê sapatas, vigas, nem redes existentes.
 
-**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, cruzamento com vigas e sapatas e pluviais.
+**Ainda não faz:** bocas de limpeza nos tubos de queda, caixas de pavimento, cruzamento com vigas e sapatas.
 
 Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os nomes de famílias e parâmetros, no início do `esgotos.py`.
 
@@ -352,18 +352,19 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 | Botão | O que faz | Altera |
 |---|---|---|
-| **1-Traçado Pluviais** | Das caleiras à última caixa: cria logo tubos de queda, caixas e coletores, já dimensionados | **Cria caixas e tubos** |
+| **1-Traçado Pluviais** | Das caleiras à última caixa: cria logo tubos de queda, caixas e coletores, já dimensionados, e faz o cálculo do 2 | **Cria caixas e tubos** |
 | **2-Cálculo Pluviais** | Lê as áreas, calcula as caleiras, marca a rede e preenche os parâmetros. Sem tubos, só as caleiras | Parâmetros |
 | **4-Apagar Rede Pluvial** | Apaga só o que o 1 criou; pode manter as caixas. Caleiras, áreas e última caixa ficam | **Apaga elementos** |
 
-**Ordem: 1 → 2.** Para refazer: 4 → mover caleiras ou caixas → 1 → 2. Rede feita à mão: só o 2.
+**Ordem:** o 1 chega. Para refazer: 4 → mover caleiras ou caixas → 1. Rede feita ou mudada à mão: só o 2. O 1 leva 30 a 40 s.
 
 **Como o botão 1 traça**
 
-- O tubo de queda nasce na caleira. Se ela já estiver na parede exterior, desce a direito; se estiver no beirado, vai a 45° até ao eixo da parede (até 1,50 m).
-- Foge a portas e janelas, até 1 m para o lado; se não conseguir, avisa.
-- Caixas fora de casa, até 15 m, com altura de 5 em 5 cm e no mínimo 0,40 m. Desvia-se das caixas e dos tubos domésticos, que devem estar traçados antes.
-- Coletores entre 1 e 4%, o mais perto possível de 2%. Se for preciso para caber ou para passar por baixo dos domésticos, baixa a última caixa e avisa.
+- O tubo de queda nasce na caleira. Se ela já estiver na parede exterior, desce a direito; se estiver no beirado, desce 0,15 m e vai quase na horizontal, a 2%, até ao eixo da parede (até 0,90 m, 10 x DN).
+- Se o tubo passar numa porta ou janela, muda a descarga ao longo da caleira para o sítio livre mais próximo, e diz quanto. Se não houver, deixa-a onde está e avisa. O botão 4 não a repõe.
+- Caixas fora de casa, até 15 m, com altura de 5 em 5 cm e no mínimo 0,40 m. Desvia-se das caixas e dos tubos domésticos já modelados.
+- Coletores entre 1 e 4%, o mais perto possível de 2%. Se for preciso para caber, ou por causa dos cruzamentos, a última caixa sobe ou desce até 0,60 m, e avisa.
+- **Pluviais por cima dos domésticos, sempre que possível.** É critério do gabinete: o DR 23/95 não fixa a ordem. Pode traçar-se primeiro uma rede ou a outra: a segunda adapta-se à primeira. O 1 dos pluviais pode encurtar percursos, passando mais por baixo da casa; o 1 dos esgotos pode propor uma caixa de ramal mais funda. O que não der fica nos avisos.
 - `Descarga Terreno` ligado na caleira: o tubo sai da parede 0,20 m acima do solo, sem caixa.
 - Os critérios estão no início do `rpae_pluviais_tracado.py`.
 
@@ -385,10 +386,10 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 - Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, preencher em *Project Information* (parâmetros no `IDL_SHARED_PARAMETERS.txt`) `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
 - Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
-- Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` a 0 quer dizer que o DN mínimo chega.
+- Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` é o diâmetro que as contas pedem.
 - Coletores: DN125 no mínimo, Ks 100, 1 a 4%.
 
-**Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado.
+**Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado. Só o 1-Traçado a lê, para passar por baixo dela.
 
 Os critérios estão no início do `rpae_pluviais.py`; os nomes, no início do `pluviais.py`.
 
@@ -423,7 +424,7 @@ Os critérios estão no início do `nuvem_detecao.py`, que não depende do Revit
 
 | Ficheiro | Conteúdo |
 |---|---|
-| `pluviais.py`, `pluviais_marcas.py`, `pluviais_criar.py` | Pluviais: leitura do modelo, marcas da rede e criação de caixas e tubos |
+| `pluviais.py`, `pluviais_marcas.py`, `pluviais_calculo.py`, `pluviais_criar.py` | Pluviais: leitura do modelo, marcas da rede, cálculo e criação de caixas e tubos |
 | `rpae_pluviais.py`, `rpae_pluviais_tracado.py` | Pluviais, sem Revit: regras e fórmulas, e traçado |
 | `classes.py` | Classes comuns: `Pipes`, `WaterPipes` (águas), `SewagePipes` (esgotos), etc. |
 | `rpae.py` | Fórmulas de cálculo, sem dependência do Revit |

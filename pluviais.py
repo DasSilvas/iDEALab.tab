@@ -215,9 +215,10 @@ def areas(doc):
     return r, abertas
 
 
-def ler_caleiras(doc):
+def ler_caleiras(doc, mudadas=None):
     """
     Junta cada caleira à sua área e calcula-a.
+    mudadas: {Id: (x, y, z)} das que vão mudar de sítio.
     Devolve (lista de dict por caleira, avisos, opções).
     """
     regiao, retorno, cheia = opcoes(doc)
@@ -227,10 +228,10 @@ def ler_caleiras(doc):
     a, abertas = areas(doc)
     avisos = ["área {}: não está fechada, ignorada".format(n)
               for n in abertas]
-    por_id = dict([(c.Id, c) for c in lista])
     pontos = dict([(c.Id, tuple([v * PE for v in (
         c.Location.Point.X, c.Location.Point.Y, c.Location.Point.Z)]))
         for c in lista])
+    pontos.update(mudadas or {})
     escolha, falhas = regras.associar(
         pontos, dict([(i, (a[i]["contornos"], a[i]["z"])) for i in a]))
     avisos += ["caleira {}: {}".format(i, texto) for i, texto in falhas]
@@ -273,10 +274,11 @@ def ler_caleiras(doc):
         x["area"], x["m2"] = a[i]["e"], a[i]["m2"]
         quem = "área {}".format(a[i]["e"].Number)
         x["q"] = regras.caudal(x["m2"], chuva)
+        x["ponto"], x["contornos"] = pontos[c.Id], a[i]["contornos"]
+        x["outras"] = [a[o]["contornos"][0] for o in a
+                       if o != i and abs(a[o]["z"] - a[i]["z"]) < 0.01]
         x["parte"], aviso = regras.lado_maior(
-            pontos[c.Id][:2], a[i]["contornos"],
-            [a[o]["contornos"][0] for o in a
-             if o != i and abs(a[o]["z"] - a[i]["z"]) < 0.01])
+            x["ponto"][:2], x["contornos"], x["outras"])
         if aviso:
             avisos.append("{}: {}".format(quem, aviso))
         x["agua"] = regras.altura_agua(x["q"], interior(x["dn"]))

@@ -23,6 +23,7 @@ from Autodesk.Revit.DB import *
 import esgotos as esg
 import esgotos_arq as arq
 import pluviais as plu
+import pluviais_calculo
 import pluviais_criar
 import rpae_esgotos
 import rpae_pluviais as regras
@@ -88,7 +89,6 @@ def propor():
                         "com o botão 2.".format(plu.SISTEMA))
 
     caleiras, lidos, opcoes = plu.ler_caleiras(doc)
-    avisos.extend(lidos)
     uteis = [x for x in caleiras if x["area"] is not None]
     if not uteis:
         raise Exception("Nenhuma caleira tem área.")
@@ -103,22 +103,44 @@ def propor():
     finais = plu.caixas_finais(caixas)
     pisos = sorted(set([s["cota"] for s in casa.salas]))
 
+    # Descargas por cima de janelas ou portas: mudar ao longo da caleira
+    mudadas = {}
+    for x in uteis:
+        p, z = x["ponto"][:2], x["ponto"][2]
+        novo, vao = tracado.sitio(
+            p, z, casa.exteriores, casa.vaos_z, pisos[0],
+            regras.beirado(p, x["contornos"], x["outras"]),
+            x["contornos"][0], [mudadas.get(o["e"].Id, o["ponto"])[:2]
+                                for o in uteis if o is not x])
+        nome = "área {}".format(x["area"].Number)
+        if novo is None:
+            avisos.append("ATENÇÃO, {}: o tubo passa num vão, entre as cotas "
+                          "{:.2f} e {:.2f}, e não há sítio livre ao longo da "
+                          "caleira".format(nome, vao[2], vao[3]))
+        elif vao is not None:
+            mudadas[x["e"].Id] = novo + (z,)
+            avisos.append("{}: descarga mudada {:.2f} m ao longo da caleira, "
+                          "para o tubo não passar num vão".format(
+                              nome, distancia(p, novo)))
+    if mudadas:
+        # Com outro sítio, muda a água que chega de cada lado
+        caleiras, lidos, opcoes = plu.ler_caleiras(doc, mudadas)
+        uteis = [x for x in caleiras if x["area"] is not None]
+    avisos.extend(lidos)
+
     # Cada caleira: DN, onde desce e por onde vai
     for x in uteis:
-        p = x["e"].Location.Point
-        aqui, z = metros(p), esg.conector_esgoto(x["e"]).Origin.Z * PE
+        x["mudada"] = mudadas.get(x["e"].Id)
+        aqui, z = x["ponto"][:2], x["ponto"][2]
         x["dn"] = tracado.dn_queda(x["q"], x["limite"],
                                    max(x["dn"], regras.DN_MIN_TQ))
         x["agua"] = regras.altura_agua(x["q"], plu.interior(x["dn"]))
         x["ponto"], x["parede"], aviso = tracado.descida(
-            aqui, z, casa.exteriores, casa.vaos_z, pisos[0])
+            aqui, z, casa.exteriores)
         x["inicio"] = tracado.pontos_descida(aqui, z, x["ponto"])
         x["direto"] = esg.marcado(x["e"], plu.PARAM_TERRENO)
         if aviso:
-            grave = aviso.startswith("ATENÇÃO: ")
-            avisos.append("{}área {}: {}".format(
-                "ATENÇÃO, " if grave else "", x["area"].Number,
-                aviso[9:] if grave else aviso))
+            avisos.append("área {}: {}".format(x["area"].Number, aviso))
 
     com_rede = [x for x in uteis if not x["direto"]]
     if com_rede and not finais:
@@ -183,7 +205,7 @@ def propor():
             salas0, muros, proposta.MEIA_NOVA,
             terreno.caixas + list(r["pontos"].values()),
             terreno.tubos + [s[1:] for s in tracado.segmentos(
-                r["pontos"], r["pai"], r["cotas"], quedas, r["dn"])])
+                r["pontos"], r["pai"], r["cotas"], r["quedas"], r["dn"])])
 
     if sem_terreno:
         avisos.append("caixas sem toposolid por baixo: tampa a {:.2f}, "
@@ -219,14 +241,19 @@ def propor():
                               "por baixo da casa".format(
                                   x["marca"], d, nome[q["caixa"]], q["sob"]))
         final = elementos[r["raiz"]]
-        if r["mudou"] > 0.001:
+        if abs(r["mudou"]) > 0.001:
             avisos.append(
-                "ATENÇÃO, a última caixa, {}, desce {:.2f} m e fica com {:.2f} "
+                "ATENÇÃO, a última caixa, {}, {} {:.2f} m e fica com {:.2f} "
                 "m de altura{}. Confirmar a ligação para fora".format(
-                    nome[r["raiz"]], r["mudou"],
-                    r["cotas"][r["raiz"]]["altura"],
-                    ", para passar por baixo dos esgotos domésticos"
-                    if r.get("para_passar") else ""))
+                    nome[r["raiz"]], "desce" if r["mudou"] > 0 else "sobe",
+                    abs(r["mudou"]), r["cotas"][r["raiz"]]["altura"],
+                    ", por causa dos cruzamentos com os esgotos domésticos"
+                    if abs(r["para_passar"]) > 0.001 else ""))
+        for i in sorted(set([k[0] for k in r["trocados"]])):
+            avisos.append("{}: passa por baixo da rede doméstica. Não houve "
+                          "altura para ir por cima".format(
+                              nome[i] if i in nome
+                              else r["quedas"][i]["x"]["marca"]))
         if r["falta"] > 0.001:
             raise Exception("A rede não cabe: faltam {:.2f} m de altura na "
                             "caixa {}.".format(r["falta"], final.Id))
@@ -331,6 +358,11 @@ def criar(d):
                 p.Set(x["dn"] / 304.8)
         plu.escrever_caleira(x)
 
+        if x.get("mudada"):
+            e = x["e"].Location.Point
+            ElementTransformUtils.MoveElement(doc, x["e"].Id, XYZ(
+                x["mudada"][0] / PE - e.X, x["mudada"][1] / PE - e.Y, 0))
+
     doc.Regenerate()
     caixas = dict(d["elementos"])
 
@@ -382,7 +414,13 @@ def principal():
     obra = None
 
     if MODO != "ver":
-        obra = esg.executar(doc, "Traçado Pluviais", lambda: criar(d))
+        tg = TransactionGroup(doc, "Traçado Pluviais")
+        tg.Start()
+        try:
+            obra = esg.executar(doc, "Traçado Pluviais", lambda: criar(d))
+        except:
+            tg.RollBack()
+            raise
         for texto in obra.notas:
             print(texto)
         for texto in obra.falhas:
@@ -400,9 +438,15 @@ def principal():
     else:
         novas = sum([len([c for c in r["numeros"] if c not in d["elementos"]])
                      for r in d["redes"]])
-        print("Criado: {} caixas e {} tubos de queda; {} por criar. A seguir, "
-              "botão 2.".format(novas, len(d["ordem"]) - len(obra.falhas),
-                                len(obra.falhas)))
+        print("Criado: {} caixas e {} tubos de queda; {} por criar.".format(
+            novas, len(d["ordem"]) - len(obra.falhas), len(obra.falhas)))
+        # O cálculo do botão 2, para os parâmetros ficarem já preenchidos
+        print("")
+        print("=== CÁLCULO ===")
+        try:
+            pluviais_calculo.calcular(doc)
+        finally:
+            tg.Assimilate()
 
 
 try:

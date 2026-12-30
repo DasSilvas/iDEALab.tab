@@ -16,11 +16,12 @@ distancia = rpae_esgotos.distancia
 # CRITÉRIOS (alterar aqui)
 # ============================================================
 
-PAREDE_MAX = 1.5         # da caleira ao eixo da parede exterior
-DESVIO_MIN = 0.20        # menos do que isto não leva duas curvas de 45°
-DESVIO_VAO = 1.0         # para o lado, para fugir a uma janela ou porta
+PAREDE_MAX = 0.9         # da caleira ao eixo da parede: 10 x DN90 (art. 233.º)
+DESVIO_MIN = 0.25        # menos do que isto não leva duas curvas
+PASSO_VAO = 0.05         # ao longo da caleira, à procura de sítio sem vãos
 FOLGA_VAO = 0.10         # do eixo do tubo ao limite do vão
 CUSTO_SOB = 8.0          # por metro de pé por baixo da casa
+CRUZAR = 1.0             # por cada tubo da outra rede (x 3 m de coletor)
 MALHA = 0.7              # entre sítios possíveis para caixas (m)
 TOCO = 0.15              # troço a prumo à saída da caleira
 LIMITE_PE = 4.0          # do tubo de queda à face da caixa, de preferência
@@ -33,7 +34,9 @@ SOB_LAJE = 0.05
 FOLGA_TUBOS = 0.03       # entre as faces de dois tubos que se cruzam
 FOLGA_CAIXAS = 2 * proposta.MEIA_NOVA + 0.03
 MEIA_DOMESTICA = 0.45
-ABAIXAR_MAX = 0.60       # a última caixa, para passar por baixo dos domésticos
+ABAIXAR_MAX = 0.60       # a última caixa, para não bater na outra rede
+ALTURA_MIN_FINAL = 0.60  # a última caixa pode subir até ficar com esta altura
+ACIMA, ABAIXO = 1, -1    # os pluviais passam por cima; os domésticos, por baixo
 INCLINACOES = [n / 1000.0 for n in range(10, 41, 5)]
 
 
@@ -60,39 +63,10 @@ def no_vao(p, z, z_fim, vaos):
     return None
 
 
-def desviar(p, q, w, z, z_fim, vaos, paredes):
-    """
-    O ponto da parede w mais perto de q por onde se desce sem passar em
-    portas nem janelas, ou None. p, z: a caleira.
-    """
-    a, b, esp = w[:3]
-    c = distancia(a, b)
-    if c < 0.01:
-        return None
-    u = ((b[0] - a[0]) / c, (b[1] - a[1]) / c)
-    for n in range(1, int(DESVIO_VAO / 0.05) + 1):
-        for s in (n * 0.05, -n * 0.05):
-            r = (q[0] + u[0] * s, q[1] + u[1] * s)
-            if not [1 for x in paredes if x[3] <= z - 0.8 <= x[4]
-                    and distancia(r, _projetar(r, x[0], x[1])) < 0.03]:
-                continue
-            d = distancia(p, r)
-            if d < DESVIO_MIN or no_vao(r, z, z_fim, vaos):
-                continue
-            # A diagonal tem de acabar acima da verga
-            alto = [v[3] for v in vaos if v[2] < z and v[3] > z_fim
-                    and distancia(r, v[0]) < v[1] / 2 + d + FOLGA_VAO]
-            if alto and z - TOCO - d < max(alto) + FOLGA_VAO:
-                continue
-            return r
-    return None
-
-
-def descida(p, z, paredes, vaos=(), z_fim=-9999.0, raio=0.045):
+def descida(p, z, paredes, raio=0.045):
     """
     Onde desce o tubo de queda de uma caleira em p, à cota z.
-    paredes: exteriores, [(a, b, espessura, z0, z1)]; vaos: [(ponto,
-    largura, z0, z1)]; z_fim: até onde desce.
+    paredes: exteriores, [(a, b, espessura, z0, z1)].
     Devolve (ponto na parede, parede ou None, aviso).
     """
     perto = []
@@ -108,42 +82,72 @@ def descida(p, z, paredes, vaos=(), z_fim=-9999.0, raio=0.045):
     if d > PAREDE_MAX:
         return p, None, ("a parede exterior mais próxima está a {:.2f} m: "
                          "desce a direito, à vista".format(d))
-    aviso = ""
     if d <= max(w[2] / 2 - raio, 0.0):
-        q = p
-    elif d < DESVIO_MIN:
-        q = p
-        aviso = ("está a {:.2f} m do eixo da parede: pouco para o desvio, "
-                 "desce a direito".format(d))
-    v = no_vao(q, z, z_fim, vaos)
-    if v is None:
-        return q, w, aviso
-    r = desviar(p, _projetar(p, w[0], w[1]), w, z, z_fim, vaos, paredes)
-    if r is None:
-        return q, w, ("ATENÇÃO: passa num vão, entre as cotas {:.2f} e {:.2f}, "
-                      "e não há como o desviar. Mudar a caleira de "
-                      "sítio".format(v[2], v[3]))
-    return r, w, ("tubo desviado {:.2f} m para o lado, para não passar num "
-                  "vão entre as cotas {:.2f} e {:.2f}".format(
-                      distancia(q, r), v[2], v[3]))
+        return p, w, ""
+    if d < DESVIO_MIN:
+        return p, w, ("está a {:.2f} m do eixo da parede: pouco para o desvio, "
+                      "desce a direito".format(d))
+    return q, w, ""
+
+
+def sitio(p, z, paredes, vaos, z_fim, beirado, contorno, outras=()):
+    """
+    O sítio da descarga: p, se o tubo descer sem passar em portas nem
+    janelas; senão, o ponto mais próximo ao longo da caleira onde desça.
+    beirado: (a, b), o lado da área por onde corre a caleira, ou None
+    contorno: o da área; outras: pontos das outras caleiras.
+    Devolve (ponto, vão que estava no caminho ou None); (None, vão) se não
+    houver sítio.
+    """
+    q, w = descida(p, z, paredes)[:2]
+    vao = no_vao(q, z, z_fim, vaos)
+    if vao is None:
+        return p, None
+    eixo = beirado or (w[:2] if w else None)
+    if eixo is None:
+        return None, vao
+    a, b = eixo
+    c = distancia(a, b)
+    u = ((b[0] - a[0]) / c, (b[1] - a[1]) / c)
+    for n in range(1, int(c / PASSO_VAO) + 1):
+        for s in (n * PASSO_VAO, -n * PASSO_VAO):
+            r = (p[0] + u[0] * s, p[1] + u[1] * s)
+            if not regras.dentro(r, contorno):
+                continue
+            q, x = descida(r, z, paredes)[:2]
+            if x is None or no_vao(q, z, z_fim, vaos):
+                continue
+            if [1 for o in outras if distancia(o, r) < 0.30]:
+                continue
+            return r, vao
+    return None, vao
 
 
 def pontos_descida(p, z, q):
-    """Da caleira até à prumada: toco e diagonal a 45°."""
+    """Da caleira à prumada: toco e troço quase horizontal, com 2%."""
     d = distancia(p, q)
     if d < 0.01:
         return [(p[0], p[1], z)]
     return [(p[0], p[1], z), (p[0], p[1], z - TOCO),
-            (q[0], q[1], z - TOCO - d)]
+            (q[0], q[1], z - TOCO - regras.INCLINACAO * d)]
 
 
 # ============================================================
 # TERRENO, com a rede doméstica
 # ============================================================
 
-class Terreno(proposta.Terreno):
+class _Guardados(dict):
+
+    """Os custos servem para todas as tentativas: não se esvaziam."""
+
+    def clear(self):
+        pass
+
+
+class ComOutraRede(proposta.Terreno):
 
     """
+    O terreno com a outra rede já no modelo. Serve às duas.
     caixas: [(x, y)] a evitar; tubos: [(a, b, raio)] enterrados, com pontos
     (x, y, z).
     """
@@ -158,9 +162,6 @@ class Terreno(proposta.Terreno):
         self._cruza = {}
         self._sob = {}
         self._ate = {}
-
-    def faixa(self, passo, raiz):
-        return proposta.Terreno.faixa(self, max(passo, MALHA), raiz)
 
     def por_baixo(self, a, b):
         k = (a, b)
@@ -182,7 +183,7 @@ class Terreno(proposta.Terreno):
         return proposta.Terreno.livre(self, p)
 
     def estorvos(self, a, b):
-        """O que o troço encontra da rede doméstica: caixas e tubos."""
+        """O que o troço encontra da outra rede: caixas e tubos."""
         k = (a, b)
         if k in self._cruza:
             return self._cruza[k]
@@ -194,7 +195,7 @@ class Terreno(proposta.Terreno):
                     or c[1] < y0 and d[1] < y0 or c[1] > y1 and d[1] > y1):
                 continue
             if rpae_esgotos._dist_segs(a, b, c, d) < r + 0.10:
-                v += 0.5
+                v += CRUZAR
         self._cruza[k] = v
         return v
 
@@ -209,6 +210,18 @@ class Terreno(proposta.Terreno):
     def muros_cruzados(self, a, b):
         return (proposta.Terreno.muros_cruzados(self, a, b)
                 + self.estorvos(a, b))
+
+
+class Terreno(ComOutraRede):
+
+    """O dos pluviais. Serve só para uma última caixa."""
+
+    def __init__(self, *dados):
+        ComOutraRede.__init__(self, *dados)
+        self.custos = _Guardados()
+
+    def faixa(self, passo, raiz):
+        return proposta.Terreno.faixa(self, max(passo, MALHA), raiz)
 
     def destino(self, ponto, limite, pontos, saida):
         melhor = None
@@ -327,22 +340,51 @@ def conflitos(segs, tubos, pares=None):
     return r
 
 
+def cota_no_cruzamento(a, b, c, d):
+    """(z em ab, z em cd) onde se cruzam em planta, ou None."""
+    r = (b[0] - a[0], b[1] - a[1])
+    s = (d[0] - c[0], d[1] - c[1])
+    det = r[0] * s[1] - r[1] * s[0]
+    if abs(det) < 1e-9:
+        return None
+    w = (c[0] - a[0], c[1] - a[1])
+    t = (w[0] * s[1] - w[1] * s[0]) / det
+    u = (w[0] * r[1] - w[1] * r[0]) / det
+    if not (0 <= t <= 1 and 0 <= u <= 1):
+        return None
+    return a[2] + t * (b[2] - a[2]), c[2] + u * (d[2] - c[2])
+
+
+def trocados(segs, tubos, lado, pares=None):
+    """[(nome, n.º do tubo)] dos que se cruzam do lado errado."""
+    r = []
+    for n, (nome, a, b, raio) in enumerate(segs):
+        for m in (range(len(tubos)) if pares is None else pares[n]):
+            z = cota_no_cruzamento(a, b, tubos[m][0], tubos[m][1])
+            if z is not None and (z[0] - z[1]) * lado < 0:
+                r.append((nome, m))
+    return r
+
+
 def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
-                  tubos):
+                  tubos, lado=ACIMA, dns=None):
     """
-    Escolhe a inclinação de cada coletor, de 1 a 4%, para não bater na rede
-    doméstica; sem conflitos, fica o mais perto possível dos 2%.
+    Escolhe a inclinação de cada coletor, de 1 a 4%: primeiro para não bater
+    na outra rede, depois para lhe passar do lado certo (lado) e, por fim,
+    para ficar o mais perto possível dos 2%.
     """
     inc = dict([(c, regras.INCLINACAO) for c in pai if pai[c] is not None])
     base = cotas(pontos, tampas, pai, ordem, soleira_raiz, inc, minimos)[0]
-    segs = segmentos(pontos, pai, base, quedas)
+    segs = segmentos(pontos, pai, base, quedas, dns)
     pares = [[m for m, (c, d, rd) in enumerate(tubos)
               if rpae_esgotos._dist_segs(a[:2], b[:2], c[:2], d[:2])
               < raio + rd + 0.10] for nome, a, b, raio in segs]
 
     def avaliar(i):
         k, falta = cotas(pontos, tampas, pai, ordem, soleira_raiz, i, minimos)
-        n = len(conflitos(segmentos(pontos, pai, k, quedas), tubos, pares))
+        s = segmentos(pontos, pai, k, quedas, dns)
+        n = (len(conflitos(s, tubos, pares))
+             + 0.3 * len(trocados(s, tubos, lado, pares)))
         fora = sum([abs(k[c]["inclinacao"] - regras.INCLINACAO) for c in i])
         demais = sum([max(0.0, k[c]["inclinacao"] - regras.INCLINACAO_MAX)
                       for c in i])
@@ -354,6 +396,13 @@ def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
     atual = avaliar(inc)
     for volta in range(3):
         antes = atual
+        # Todos com a mesma inclinação, para sair de um beco
+        if volta == 0:
+            for i in INCLINACOES:
+                t = dict([(c, i) for c in inc])
+                v = avaliar(t)
+                if v < atual - 1e-9:
+                    inc, atual = t, v
         for c in [x for x in ordem if x in inc]:
             for i in INCLINACOES:
                 t = dict(inc)
@@ -365,6 +414,57 @@ def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
             break
     k, falta = cotas(pontos, tampas, pai, ordem, soleira_raiz, inc, minimos)
     return k, falta
+
+
+def escolher_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
+                   tubos, lado=ACIMA, sobe=ABAIXAR_MAX, desce=ABAIXAR_MAX,
+                   dns=None):
+    """
+    Também acerta a última caixa: desce o preciso para a rede caber e, se
+    houver outra rede, sobe ou desce até não lhe bater e, sempre que possível,
+    passar do lado certo. Devolve dict(cotas, mudou, falta, conflitos,
+    trocados, para_passar); mudou positivo é mais funda.
+    """
+    def com(mais):
+        k, falta = acertar_cotas(pontos, tampas, pai, ordem,
+                                 soleira_raiz - mais, quedas, minimos, tubos,
+                                 lado, dns)
+        s = segmentos(pontos, pai, k, quedas, dns)
+        return {"cotas": k, "falta": falta, "mudou": mais,
+                "conflitos": conflitos(s, tubos),
+                "trocados": trocados(s, tubos, lado), "para_passar": 0.0}
+
+    r = com(0.0)
+    for volta in range(6):
+        if r["falta"] < 0.001:
+            break
+        r = com(r["mudou"] + math.ceil(r["falta"] / PASSO - 1e-6) * PASSO)
+    if r["falta"] > 0.001 or not (r["conflitos"] or r["trocados"]):
+        return r
+    base = r["mudou"]
+
+    def nota(x):
+        return (len(x["conflitos"]), len(x["trocados"]),
+                round(abs(x["mudou"] - base), 3))
+
+    feitos = set([0])
+    n_sobe, n_desce = int(sobe / PASSO + 1e-6), int(desce / PASSO + 1e-6)
+    for passo in (4, 2, 1):
+        m = int(round((r["mudou"] - base) / PASSO))
+        grosso = (range(-n_sobe, n_desce + 1, passo) if passo == 4
+                  else (m - passo, m + passo))
+        grosso = [n for n in grosso if -n_sobe <= n <= n_desce]
+        for n in sorted(grosso, key=abs):
+            if n in feitos:
+                continue
+            feitos.add(n)
+            x = com(base + n * PASSO)
+            if x["falta"] < 0.001 and nota(x) < nota(r):
+                x["para_passar"] = n * PASSO
+                r = x
+            if not (r["conflitos"] or r["trocados"]) and passo == 4:
+                break
+    return r
 
 
 # ============================================================
@@ -404,7 +504,40 @@ def dn_queda(q, limite, minimo=regras.DN_MIN_TQ):
 def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
            piso0, cheia=False, prefixo="", saida_i=None):
     """
-    Uma rede, até à caixa raiz.
+    O traçado de _tentar. Se ficar abaixo da outra rede nalgum cruzamento,
+    tenta também com percursos mais curtos, que gastam menos altura, e fica
+    com o melhor.
+    """
+    def uma(maior):
+        minhas = dict([(i, dict(quedas[i])) for i in quedas])
+        return _tentar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, minhas,
+                       terreno, piso0, cheia, prefixo, saida_i, maior)
+
+    def nota(r):
+        return (100.0 * (len(r["conflitos"]) + len(r["contra_caixas"])
+                         + (r["falta"] > 0.001))
+                + 3.0 * len(r["trocados"])
+                + sum([q["sob"] for q in r["quedas"].values()]))
+
+    r = uma(None)
+    longe = {}
+    for c in r["ordem"]:
+        j = r["pai"][c]
+        longe[c] = 0.0 if j is None else longe[j] + r["cotas"][c][
+            "comprimento"]
+    for k in (0.7, 0.6):
+        if not (r["trocados"] or r["conflitos"]):
+            break
+        x = uma(k * max(longe.values()))
+        if nota(x) < nota(r):
+            r = x
+    return r
+
+
+def _tentar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
+            piso0, cheia, prefixo, saida_i, maior):
+    """
+    Uma rede, até à caixa raiz. maior: o percurso mais longo, ou None.
     fixas: {id: (x, y)} já no modelo, com a raiz; quedas: {id: dict(ponto,
     q, dn)}; tampa_de(id, ponto): cota da tampa.
     Devolve dict com pontos, pai, ordem, saidas, tampas, cotas, q, dn e as
@@ -417,7 +550,7 @@ def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
         pontos = proposta.propor_caixas(
             fixas, raiz, saida_raiz,
             [(q["ponto"], LIMITE_PE) for q in quedas.values()], [], terreno,
-            max(alcance, 1.0))
+            maior or max(alcance, 1.0))
     else:
         pontos = dict(fixas)
     nomes = dict([(c, c if c in fixas else prefixo + c) for c in pontos])
@@ -437,30 +570,12 @@ def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
             minimos[c] = max(minimos.get(c, ALTURA_MIN),
                              math.ceil((tampas[c] - z + EIXO) / PASSO - 1e-6)
                              * PASSO)
-
-    def com(mais):
-        k, falta = acertar_cotas(
-            pontos, tampas, pai, ordem, tampas[raiz] - altura_raiz - mais,
-            quedas, minimos, terreno.tubos)
-        dns = dimensionar(pai, ordem, k, quedas, cheia, saida_i)[1]
-        return k, falta, conflitos(
-            segmentos(pontos, pai, k, quedas, dns), terreno.tubos)
-
-    for volta in range(6):
-        cota, falta, maus = com(r["mudou"])
-        if falta < 0.001:
-            break
-        r["mudou"] += math.ceil(falta / PASSO - 1e-6) * PASSO
-    # Se ainda bater na rede doméstica, passar por baixo: a última caixa
-    # desce até ABAIXAR_MAX
-    n = 1
-    while maus and falta < 0.001 and n * PASSO <= ABAIXAR_MAX + 1e-6:
-        k, f, m = com(r["mudou"] + n * PASSO)
-        if f < 0.001 and len(m) < len(maus):
-            cota, maus = k, m
-            r["para_passar"] = n * PASSO
-        n += 1
-    r["mudou"] += r.get("para_passar", 0.0)
+    x = escolher_cotas(
+        pontos, tampas, pai, ordem, tampas[raiz] - altura_raiz, quedas,
+        minimos, terreno.tubos, ACIMA,
+        max(altura_raiz - ALTURA_MIN_FINAL, 0.0))
+    cota = x["cotas"]
+    r.update(x)
     q, dn = dimensionar(pai, ordem, cota, quedas, cheia, saida_i)
     caixas = []
     for c in pai:
@@ -473,6 +588,8 @@ def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
             caixas.append(i)
     r.update({"pontos": pontos, "pai": pai, "ordem": ordem,
               "saidas": saidas, "tampas": tampas, "cotas": cota, "q": q,
-              "dn": dn, "quedas": quedas, "falta": falta,
-              "conflitos": maus, "contra_caixas": caixas})
+              "dn": dn, "quedas": quedas, "contra_caixas": caixas})
+    # Com os DN certos
+    s = segmentos(pontos, pai, cota, quedas, dn)
+    r["conflitos"] = conflitos(s, terreno.tubos)
     return r
