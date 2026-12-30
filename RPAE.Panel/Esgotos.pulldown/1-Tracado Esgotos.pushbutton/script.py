@@ -848,6 +848,12 @@ def por_baixo_dos_pluviais(d):
             if x["falta"] < 0.001 and conta(maus(x["cotas"])) < conta(atual):
                 d["abaixar"] = x["mudou"]
 
+    for c, j in d["pai"].items():
+        if j is not None:
+            m = d["terreno"].lado_errado(d["pontos"][c], d["pontos"][j])
+            if m > outra_rede.AVISO_LADO:
+                avisos.append("{}: {:.1f} m por fora da rede pluvial. Não "
+                              "houve sítio junto à casa".format(nome[c], m))
     for i in atual[0]:
         d["problemas"].append("{}: bate num tubo pluvial. Ver em 3D".format(
             nome[i]))

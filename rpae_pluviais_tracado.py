@@ -36,8 +36,17 @@ FOLGA_CAIXAS = 2 * proposta.MEIA_NOVA + 0.03
 MEIA_DOMESTICA = 0.45
 ABAIXAR_MAX = 0.60       # a última caixa, para não bater na outra rede
 ALTURA_MIN_FINAL = 0.60  # a última caixa pode subir até ficar com esta altura
+FORA, DENTRO = 1, -1     # em planta: pluviais por fora, domésticos junto à casa
+CUSTO_LADO = 4.0         # por metro de coletor do lado errado da outra rede
+AVISO_LADO = 3.0         # avisa a partir destes metros do lado errado
+PERTO_LADO = 5.0         # só conta com a outra rede a menos disto
+LONGE_CASA = 5.0         # daqui para fora já não há lado de dentro
+FOLGA_LADO = 0.30        # quanto tem de ir mais por fora (ou por dentro)
+RESERVA = 2.4            # da parede: o que os pluviais deixam para os domésticos
+FAIXA_FORA = 4.5         # até onde podem ir as caixas pluviais
 ACIMA, ABAIXO = 1, -1    # os pluviais passam por cima; os domésticos, por baixo
 INCLINACOES = [n / 1000.0 for n in range(10, 41, 5)]
+MIN_DOMESTICO = 0.015    # com menos, o DN dos domésticos cresce de mais
 
 
 # ============================================================
@@ -149,16 +158,24 @@ class ComOutraRede(proposta.Terreno):
     """
     O terreno com a outra rede já no modelo. Serve às duas.
     caixas: [(x, y)] a evitar; tubos: [(a, b, raio)] enterrados, com pontos
-    (x, y, z).
+    (x, y, z). posicao: FORA ou DENTRO da outra rede, em planta.
     """
 
-    def __init__(self, salas, muros, meia, caixas, tubos):
+    posicao = DENTRO
+
+    def __init__(self, salas, muros, meia, caixas, tubos, coletores=None):
         proposta.Terreno.__init__(self, salas, muros, meia)
         self.caixas = list(caixas)
         self.tubos = tubos
         # Para escolher sítios bastam os troços a sério, sem os das curvas
         self._longos = [(a[:2], b[:2], r) for a, b, r in tubos
                         if distancia(a, b) > 0.4]
+        # Os coletores da outra rede: os que vão de caixa a caixa
+        self.coletores = coletores
+        if coletores is None:
+            self.coletores = [(a, b) for a, b, r in self._longos
+                              if self._na_caixa(a) and self._na_caixa(b)]
+        self._lado = {}
         self._cruza = {}
         self._sob = {}
         self._ate = {}
@@ -168,6 +185,43 @@ class ComOutraRede(proposta.Terreno):
         if k not in self._sob:
             self._sob[k] = proposta.Terreno.por_baixo(self, a, b)
         return self._sob[k]
+
+    def _na_caixa(self, p):
+        return bool([1 for c in self.caixas if distancia(p, c) < 1.0])
+
+    def _errado(self, k):
+        """Neste sítio fica do lado errado da outra rede?"""
+        p = (k[0] / 4.0, k[1] / 4.0)
+        aqui = self.casa(p)
+        if not 0 < aqui < LONGE_CASA:
+            return False
+        if not self.coletores:
+            return self.posicao == FORA and aqui < proposta.PAREDE + RESERVA
+        q = min([_projetar(p, a, b) for a, b in self.coletores],
+                key=lambda x: distancia(x, p))
+        la = self.casa(q)
+        if distancia(p, q) > PERTO_LADO or not 0 < la < LONGE_CASA:
+            return False
+        return (aqui - la) * self.posicao < FOLGA_LADO
+
+    def lado_errado(self, a, b):
+        """Metros do coletor do lado errado da outra rede, em planta."""
+        c = distancia(a, b)
+        n = max(int(c / 0.5), 1)
+        mau = 0
+        for i in range(n):
+            t = (i + 0.5) / n
+            k = (int(round((a[0] + (b[0] - a[0]) * t) * 4)),
+                 int(round((a[1] + (b[1] - a[1]) * t) * 4)))
+            v = self._lado.get(k)
+            if v is None:
+                v = self._lado[k] = self._errado(k)
+            mau += v
+        return mau * c / n
+
+    def junto(self, a, b):
+        return (proposta.Terreno.junto(self, a, b)
+                + CUSTO_LADO / proposta.CUSTO_JUNTO * self.lado_errado(a, b))
 
     def livre(self, p):
         folga = (self.meia + MEIA_DOMESTICA) * 1.2 + 0.05
@@ -215,6 +269,9 @@ class ComOutraRede(proposta.Terreno):
 class Terreno(ComOutraRede):
 
     """O dos pluviais. Serve só para uma última caixa."""
+
+    FAIXA = FAIXA_FORA
+    posicao = FORA
 
     def __init__(self, *dados):
         ComOutraRede.__init__(self, *dados)
@@ -374,6 +431,7 @@ def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
     na outra rede, depois para lhe passar do lado certo (lado) e, por fim,
     para ficar o mais perto possível dos 2%.
     """
+    quais = [i for i in INCLINACOES if lado == ACIMA or i >= MIN_DOMESTICO]
     inc = dict([(c, regras.INCLINACAO) for c in pai if pai[c] is not None])
     base = cotas(pontos, tampas, pai, ordem, soleira_raiz, inc, minimos)[0]
     segs = segmentos(pontos, pai, base, quedas, dns)
@@ -399,13 +457,13 @@ def acertar_cotas(pontos, tampas, pai, ordem, soleira_raiz, quedas, minimos,
         antes = atual
         # Todos com a mesma inclinação, para sair de um beco
         if volta == 0:
-            for i in INCLINACOES:
+            for i in quais:
                 t = dict([(c, i) for c in inc])
                 v = avaliar(t)
                 if v < atual - 1e-9:
                     inc, atual = t, v
         for c in [x for x in ordem if x in inc]:
-            for i in INCLINACOES:
+            for i in quais:
                 t = dict(inc)
                 t[c] = i
                 v = avaliar(t)
@@ -527,9 +585,15 @@ def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
                        terreno, piso0, cheia, prefixo, saida_i, maior)
 
     def nota(r):
-        return (100.0 * (len(r["conflitos"]) + len(r["contra_caixas"])
+        return (0.5 * sum([terreno.lado_errado(
+                    r["pontos"][c], r["pontos"][r["pai"][c]])
+                    for c in r["pai"] if r["pai"][c] is not None])
+                + 100.0 * (len(r["conflitos"]) + len(r["contra_caixas"])
                          + (r["falta"] > 0.001))
                 + 3.0 * len(r["trocados"])
+                + 0.5 * sum([max(0.0, distancia(q["ponto"], r["pontos"][
+                    q["caixa"]]) - proposta.CAIXA_PEQUENA - LIMITE_PE)
+                    for q in r["quedas"].values()])
                 + sum([q["sob"] for q in r["quedas"].values()]))
 
     r = uma(None)
@@ -538,7 +602,7 @@ def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
         j = r["pai"][c]
         longe[c] = 0.0 if j is None else longe[j] + r["cotas"][c][
             "comprimento"]
-    for k in (0.7, 0.6):
+    for k in (0.9, 0.8, 0.7, 0.6):
         if not (r["trocados"] or r["conflitos"]):
             break
         x = uma(k * max(longe.values()))

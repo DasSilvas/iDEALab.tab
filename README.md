@@ -356,7 +356,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 | **2-Cálculo Pluviais** | Lê as áreas, calcula as caleiras, marca a rede e preenche os parâmetros. Sem tubos, só as caleiras | Parâmetros |
 | **4-Apagar Rede Pluvial** | Apaga só o que o 1 criou; pode manter as caixas. Caleiras, áreas e última caixa ficam | **Apaga elementos** |
 
-**Ordem:** o 1 chega. Para refazer: 4 → mover caleiras ou caixas → 1. Rede feita ou mudada à mão: só o 2. O 1 leva 30 a 40 s.
+**Ordem:** o 1 chega. Para refazer: 4 → mover caleiras ou caixas → 1. Rede feita ou mudada à mão: só o 2. O 1 leva cerca de 1 minuto.
 
 **Como o botão 1 traça**
 
@@ -365,6 +365,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 - Caixas fora de casa, até 15 m, com altura de 5 em 5 cm e no mínimo 0,40 m. Desvia-se das caixas e dos tubos domésticos já modelados.
 - Coletores entre 1 e 4%, o mais perto possível de 2%. Se for preciso para caber, ou por causa dos cruzamentos, a última caixa sobe ou desce até 0,60 m, e avisa.
 - **Pluviais por cima dos domésticos, sempre que possível.** É critério do gabinete: o DR 23/95 não fixa a ordem. Pode traçar-se primeiro uma rede ou a outra: a segunda adapta-se à primeira. O 1 dos pluviais pode encurtar percursos, passando mais por baixo da casa; o 1 dos esgotos pode propor uma caixa de ramal mais funda. O que não der fica nos avisos.
+- **Em planta, pluviais por fora e domésticos junto à casa, sempre que possível.** Também é critério do gabinete: para redes prediais não se encontrou regra. A regra do doméstico à direita do pluvial (DR 23/95, art. 136.º, n.º 5) é das redes públicas. Se os pluviais forem traçados primeiro, deixam 2,40 m junto à casa para os domésticos. Um coletor com mais de 3 m do lado errado aparece nos avisos.
 - `Descarga Terreno` ligado na caleira: o tubo sai da parede 0,20 m acima do solo, sem caixa.
 - Os critérios estão no início do `rpae_pluviais_tracado.py`.
 
@@ -378,7 +379,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 | Instância da caleira | `Caudal` (associado aos Fixture Units do conector), `Area Drenada`, `Altura Água`, `Capacidade` e `Inclinacao` em % (0 conta como 1%) |
 | Caixas | As dos esgotos, com `Pluvial` ligado. A última tem `Caixa de Ramal` ou `Descarga Terreno` |
 | Tubo direto ao terreno | `Descarga Terreno` ligado na caleira |
-| Tubos | Sistema `Pluvial`, com os mesmos parâmetros dos esgotos |
+| Tubos | Sistema `Pluvial`, com `Troço`, `Tubo de Queda`, `RNI`, `Colector`, `Qcal` e `Dcal` |
 
 **Marcas:** EP.nn nas caixas e no `Troço` dos coletores, TQP.nn nos tubos de queda e no nome da área, RNP.nn nos ramais não individuais.
 
@@ -388,6 +389,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 - Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
 - Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` é o diâmetro que as contas pedem.
 - Pé do tubo de queda: com mais de 10 x DN, da prumada à face da caixa, conta como coletor. Leva DN110 no mínimo (o regulamento pede 100, que não há em PVC) e nunca menos do que o tubo de queda. O botão 2 calcula-o como coletor.
+- Sem velocidade, arrastamento nem h/D: nem o DR 23/95 nem o VP os pedem nos pluviais. Esses três parâmetros ficam a 0. A secção verifica-se comparando o `Dcal` com o diâmetro interior do tubo.
 - Coletores que saem das caixas: DN125 no mínimo, Ks 100, 1 a 4%.
 
 **Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado. Só o 1-Traçado a lê, para passar por baixo dela.

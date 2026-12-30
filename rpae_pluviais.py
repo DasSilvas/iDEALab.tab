@@ -157,40 +157,6 @@ def d_cal(q, inclinacao, cheia=SECCAO_CHEIA, ks=KS):
             * 1000)
 
 
-def escoamento(q, d_interior, inclinacao, ks=KS):
-    """
-    (h/D, velocidade em m/s, tensão de arrastamento em Pa). Se o caudal não
-    couber no tubo cheio, h/D = 1.
-    """
-    d = d_interior / 1000.0
-    i = max(inclinacao, 0.0001)
-    q = q / 60000.0
-    if q <= 0:
-        return 0.0, 0.0, 0.0
-
-    def seccao(ang):
-        return (d ** 2 / 8.0 * (ang - math.sin(ang)),
-                d / 4.0 * (1 - math.sin(ang) / ang))
-
-    def passa(ang):
-        s, r = seccao(ang)
-        return ks * s * r ** (2 / 3.0) * math.sqrt(i)
-
-    if q >= passa(2 * math.pi):
-        ang = 2 * math.pi
-    else:
-        a, b = 0.001, 5.28      # daqui para cima o caudal já não cresce
-        for n in range(80):
-            m = (a + b) / 2.0
-            if passa(m) < q:
-                a = m
-            else:
-                b = m
-        ang = b
-    s, r = seccao(ang)
-    return (1 - math.cos(ang / 2.0)) / 2.0, q / s, 9800 * r * i
-
-
 # ============================================================
 # ÁREAS E CALEIRAS, em planta. Pontos (x, y) em metros
 # ============================================================

@@ -10,6 +10,11 @@ import pluviais as plu
 import pluviais_marcas
 import rpae_pluviais as regras
 
+# Nem o DR 23/95 nem o VP pedem velocidade, arrastamento ou h/D nos pluviais:
+# o que conta é o diâmetro e a inclinação
+CALCULO = ["Qcal", "Dcal"]
+SO_DOMESTICOS = ["Velocidade", "Tensao Arrastamento", "h/d"]
+
 
 def acumular_caixas(doc, caixas):
 
@@ -40,8 +45,14 @@ def acumular_caixas(doc, caixas):
 
 def escrever(tubo, valores):
 
-    for nome in ["Qcal", "Dcal", "Velocidade", "Tensao Arrastamento", "h/d"]:
+    for nome in CALCULO:
         tubo.LookupParameter(nome).Set(float(valores.get(nome, 0)))
+
+    # Só dos esgotos domésticos: apaga o que lá estiver
+    for nome in SO_DOMESTICOS:
+        p = tubo.LookupParameter(nome)
+        if p is not None and not p.IsReadOnly and p.AsDouble() != 0:
+            p.Set(0.0)
 
     # Facultativos: são os das águas
     for nome, valor in [("Qacumulado", esg.caudal(tubo)),
@@ -134,11 +145,9 @@ def calcular_tubos(tubos, marcas, caleiras, cheia, avisos):
             i = regras.INCLINACAO_MAX
 
         d_int = interior(t)
-        h_d, v, tau = regras.escoamento(q, d_int, i)
+        d = regras.d_cal(q, i, cheia)
 
-        escrever(t, {"Qcal": q, "Dcal": regras.d_cal(q, i, cheia),
-                     "h/d": h_d, "Velocidade": v,
-                     "Tensao Arrastamento": tau})
+        escrever(t, {"Qcal": q, "Dcal": d})
 
         if i < regras.INCLINACAO_LIMITE - 0.0001:
             avisos.append("{}: {:.2f}%, abaixo do mínimo de 0,5%".format(
@@ -149,12 +158,13 @@ def calcular_tubos(tubos, marcas, caleiras, cheia, avisos):
         elif i > regras.INCLINACAO_MAX + 0.0001:
             avisos.append("{}: {:.2f}%, acima de 4%".format(nome, i * 100))
 
-        if h_d > 0.999:
+        if regras.d_cal(q, i, True) > d_int:
             avisos.append("ATENÇÃO, {}: o caudal não cabe no tubo".format(
                 nome))
-        elif not cheia and h_d > 0.501:
-            avisos.append("{}: h/D = {:.2f}, acima de meia secção".format(
-                nome, h_d))
+        elif d > d_int:
+            avisos.append("{}: passa de meia secção, precisa de {:.0f} mm de "
+                          "diâmetro interior e tem {:.0f}".format(
+                              nome, d, d_int))
 
 
 def mostrar(caleiras, opcoes, nomes):
@@ -201,7 +211,7 @@ def calcular(doc):
     nomes = {}
 
     if tubos:
-        esg.validar_parametros(tubos, caixas)
+        esg.validar_parametros(tubos, caixas, CALCULO)
         for c in caixas:
             n = len(plu.ligacoes_caixa(doc, c)[0])
             if n > 1:

@@ -548,6 +548,8 @@ class Terreno(object):
 
     """Onde se pode pôr caixas e por onde podem passar os coletores."""
 
+    FAIXA = FAIXA
+
     def __init__(self, salas, muros, meia):
         self.pols = [s["pol"] for s in salas]
         self.bb = [(min([q[0] for q in p]), min([q[1] for q in p]),
@@ -697,7 +699,7 @@ class Terreno(object):
         cada fachada, no seu prolongamento até à caixa de ramal.
         Devolve (todos, os que estão numa malha com o dobro do passo).
         """
-        folga = PAREDE + self.meia + FAIXA
+        folga = PAREDE + self.meia + self.FAIXA
         x0 = min([b[0] for b in self.bb] + [raiz[0]]) - folga
         y0 = min([b[1] for b in self.bb] + [raiz[1]]) - folga
         x1 = max([b[2] for b in self.bb] + [raiz[0]]) + folga
@@ -713,8 +715,8 @@ class Terreno(object):
                 a, b = lim[n]
                 c, d = lim[1 - n]
                 if (min(c, fim[1 - n]) <= q[1 - n] <= max(d, fim[1 - n])
-                        and (0 <= a - q[n] <= FAIXA or 0 <= q[n] - b
-                             <= FAIXA)):
+                        and (0 <= a - q[n] <= self.FAIXA or 0 <= q[n] - b
+                             <= self.FAIXA)):
                     return True
             return False
 

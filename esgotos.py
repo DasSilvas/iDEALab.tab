@@ -255,14 +255,16 @@ def tipo_tubo(tubo):
     return ""
 
 
-def validar_parametros(tubos, caixas):
+PARAMS_CALCULO = ["Qcal", "Dcal", "Velocidade", "Tensao Arrastamento", "h/d"]
+
+
+def validar_parametros(tubos, caixas, calculo=PARAMS_CALCULO):
     """Para antes de escrever se faltar algum parâmetro no modelo."""
     if not tubos:
         raise Exception(
             "Não há tubos com o tipo de sistema {}.".format(SISTEMA))
     faltam = set()
-    for nome in ["Troço", "Tubo de Queda", "RNI", "Colector", "Qcal",
-                 "Dcal", "Velocidade", "Tensao Arrastamento", "h/d"]:
+    for nome in ["Troço", "Tubo de Queda", "RNI", "Colector"] + calculo:
         if [t for t in tubos if t.LookupParameter(nome) is None]:
             faltam.add("tubos: " + nome)
     for nome in ["Caudal acumulado", "Diâmetro"]:

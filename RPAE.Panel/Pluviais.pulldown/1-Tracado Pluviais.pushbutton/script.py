@@ -205,7 +205,8 @@ def propor():
             salas0, muros, proposta.MEIA_NOVA,
             terreno.caixas + list(r["pontos"].values()),
             terreno.tubos + [s[1:] for s in tracado.segmentos(
-                r["pontos"], r["pai"], r["cotas"], r["quedas"], r["dn"])])
+                r["pontos"], r["pai"], r["cotas"], r["quedas"], r["dn"])],
+            terreno.coletores)
 
     if sem_terreno:
         avisos.append("caixas sem toposolid por baixo: tampa a {:.2f}, "
@@ -264,7 +265,13 @@ def propor():
             avisos.append("ATENÇÃO, {}: o tubo toca na rede doméstica. Ver em "
                           "3D".format(quem))
         for c in r["numeros"]:
-            k = r["cotas"][c]
+            k, j = r["cotas"][c], r["pai"][c]
+            if j is not None and terreno.coletores:
+                m = terreno.lado_errado(r["pontos"][c], r["pontos"][j])
+                if m > tracado.AVISO_LADO:
+                    avisos.append("{}: {:.1f} m entre a casa e a rede "
+                                  "doméstica. Não houve sítio por fora".format(
+                                      nome[c], m))
             if (c not in elementos and k["altura"] > 1.001 and terreno.casa(
                     r["pontos"][c]) < proposta.PAREDE + MEIA_FUNDA):
                 avisos.append("{}: com {:.2f} m é redonda e fica encostada à "
