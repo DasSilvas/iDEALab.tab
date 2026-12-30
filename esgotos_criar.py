@@ -381,3 +381,31 @@ def pe_de_tubo(topo, centro, face, z, inclinacao, raio):
     return [topo, (topo[0], topo[1], cota(raio) + raio),
             (topo[0] + ux * raio, topo[1] + uy * raio, cota(raio)),
             (topo[0] + ux * fim, topo[1] + uy * fim, z)]
+
+
+def mudar_saida(doc, p, novo, caixa, tubo):
+
+    """
+    Com outro diâmetro, a boca da caixa sobe para a soleira ficar na mesma
+    cota. O tubo solta-se, acompanha a boca e volta a ligar-se.
+    """
+
+    par = [(k, r) for k in esg.conectores(caixa) for r in k.AllRefs
+           if r.Owner.Id == tubo.Id]
+
+    if not par:
+        p.Set(novo)
+        return
+
+    ponta = par[0][1]
+    onde = ponta.Origin
+    par[0][0].DisconnectFrom(ponta)
+    p.Set(novo)
+    doc.Regenerate()
+    boca = min(esg.conectores(caixa),
+               key=lambda k: k.Origin.DistanceTo(onde))
+    ElementTransformUtils.MoveElement(doc, tubo.Id, boca.Origin - onde)
+    doc.Regenerate()
+    ponta = min(esg.conectores(tubo),
+                key=lambda k: k.Origin.DistanceTo(boca.Origin))
+    ponta.ConnectTo(boca)

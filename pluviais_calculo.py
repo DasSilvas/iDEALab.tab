@@ -102,6 +102,62 @@ def deitado(tubo):
     return longe - 0.05, int(dn)
 
 
+def pe_coletor(m, tubos):
+
+    """
+    (tubo, metros em planta) do pé de um tubo de queda que conta como
+    coletor; None se não passar de 10 x DN. m: Marcas já lidas.
+    """
+
+    for t in tubos:
+        x = deitado(t)
+        if x is None or x[0] <= regras.DIAMETROS_PE * x[1] / 1000.0 + 0.01:
+            continue
+        # Um desvio a meio da altura não é o pé
+        if not [j for j in m._para_jusante(t.Id)
+                if j.Id in m.tq and esg.a_prumo(j)]:
+            return t, x[0]
+    return None
+
+
+def confirmar(doc):
+
+    """
+    (caleiras, avisos, opções, marcas) se o cálculo do botão 2 estiver em
+    dia; se não, para e pede-o.
+    """
+
+    tubos, caixas = plu.tubos(doc), plu.caixas(doc)
+    if not tubos:
+        raise Exception("Não há tubos {} no modelo.".format(plu.SISTEMA))
+    esg.validar_parametros(tubos, caixas, CALCULO)
+    caleiras, avisos, opcoes = plu.ler_caleiras(doc)
+    m = pluviais_marcas.Marcas(doc, tubos, caixas)
+    m.ler()
+    porque = []
+    marcas = dict([(i, ("COL", m.marca[m.col[i]])) for i in m.col])
+    marcas.update([(i, ("TQ", m.tq[i])) for i in m.tq])
+    marcas.update([(i, ("RNI", m.rni[i])) for i in m.rni])
+    n = len([i for i in marcas if marcas[i] != (
+        esg.tipo_tubo(m.el[i]), esg.troco(m.el[i]))])
+    if n:
+        porque.append("{} tubos com a marca por acertar".format(n))
+    n = len([i for i in marcas if abs(m.el[i].LookupParameter(
+        "Qcal").AsDouble() - esg.caudal(m.el[i])) > 0.5
+        or esg.caudal(m.el[i]) > 0
+        and m.el[i].LookupParameter("Dcal").AsDouble() <= 0])
+    if n:
+        porque.append("{} tubos com o caudal por atualizar".format(n))
+    n = len([x for x in caleiras if abs(plu.numero(
+        x["e"], plu.P_CAUDAL) - x["q"]) > 0.5])
+    if n:
+        porque.append("{} caleiras com o caudal por atualizar".format(n))
+    if porque:
+        raise Exception("O cálculo não está em dia: {}. Correr primeiro o "
+                        "botão 2.".format(", ".join(porque)))
+    return caleiras, avisos + m.avisos, opcoes, m
+
+
 def calcular_tubos(tubos, marcas, caleiras, cheia, avisos):
 
     # A água que cada tubo de queda pode ter por cima: a menor das caleiras

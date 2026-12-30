@@ -23,6 +23,7 @@ if raiz_tab not in sys.path:
 from Autodesk.Revit.DB import *
 
 import esgotos as esg
+import esgotos_criar as criador
 import rpae
 import rpae_esgotos as regras
 
@@ -134,34 +135,6 @@ def propor(tubos, caixas, avisos):
             saida_caixa)
 
 
-def mudar_saida(p, novo, caixa, tubo):
-
-    """
-    Com outro diâmetro, a boca da caixa sobe para a soleira ficar na mesma
-    cota. O tubo solta-se, acompanha a boca e volta a ligar-se.
-    """
-
-    par = [(k, r) for k in esg.conectores(caixa) for r in k.AllRefs
-           if r.Owner.Id == tubo.Id]
-
-    if not par:
-        p.Set(novo)
-        return
-
-    ponta = par[0][1]
-    onde = ponta.Origin
-    par[0][0].DisconnectFrom(ponta)
-    p.Set(novo)
-    doc.Regenerate()
-    boca = min(esg.conectores(caixa),
-               key=lambda k: k.Origin.DistanceTo(onde))
-    ElementTransformUtils.MoveElement(doc, tubo.Id, boca.Origin - onde)
-    doc.Regenerate()
-    ponta = min(esg.conectores(tubo),
-                key=lambda k: k.Origin.DistanceTo(boca.Origin))
-    ponta.ConnectTo(boca)
-
-
 def pontas_soltas():
 
     n = 0
@@ -260,7 +233,7 @@ def principal():
         for p, novo in raios:
             p.Set(novo)
         for p, novo, c, tubo in diametros_caixa:
-            mudar_saida(p, novo, c, tubo)
+            criador.mudar_saida(doc, p, novo, c, tubo)
 
     soltas = pontas_soltas()
 

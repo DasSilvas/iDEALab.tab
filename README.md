@@ -348,15 +348,17 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 ## Pluviais (menu `Pluviais`)
 
-> Em construção. Feitos: 1-Traçado, 2-Cálculo e 4-Apagar Rede. Por fazer: 3-Dimensionamento e 5-Relatório. Testado num só modelo, no Revit 2027.
+> Testado num só modelo, no Revit 2027. Usar primeiro numa cópia.
 
 | Botão | O que faz | Altera |
 |---|---|---|
 | **1-Traçado Pluviais** | Das caleiras à última caixa: cria logo tubos de queda, caixas e coletores, já dimensionados, e faz o cálculo do 2 | **Cria caixas e tubos** |
 | **2-Cálculo Pluviais** | Lê as áreas, calcula as caleiras, marca a rede e preenche os parâmetros. Sem tubos, só as caleiras | Parâmetros |
+| **3-Diâmetros Pluviais** | Acerta os diâmetros pelo cálculo e pelos mínimos e volta a calcular. Só é preciso numa rede feita ou mudada à mão | **Tubos, peças, caixas e caleiras** |
 | **4-Apagar Rede Pluvial** | Apaga só o que o 1 criou; pode manter as caixas. Caleiras, áreas e última caixa ficam | **Apaga elementos** |
+| **5-Relatório Pluviais** | Exporta `Calculo_Pluviais.xlsx`: dados da chuva, caleiras, tubos de queda e coletores | Nada |
 
-**Ordem:** o 1 chega. Para refazer: 4 → mover caleiras ou caixas → 1. Rede feita ou mudada à mão: só o 2. O 1 leva cerca de 1 minuto.
+**Ordem:** 1 → 5. Para refazer: 4 → mover caleiras ou caixas → 1. Rede feita ou mudada à mão: 2 → 3 → 5. O 1 leva cerca de 1 minuto.
 
 **Como o botão 1 traça**
 
@@ -368,6 +370,19 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 - **Em planta, pluviais por fora e domésticos junto à casa, sempre que possível.** Também é critério do gabinete: para redes prediais não se encontrou regra. A regra do doméstico à direita do pluvial (DR 23/95, art. 136.º, n.º 5) é das redes públicas. Se os pluviais forem traçados primeiro, deixam 2,40 m junto à casa para os domésticos. Um coletor com mais de 3 m do lado errado aparece nos avisos.
 - `Descarga Terreno` ligado na caleira: o tubo sai da parede 0,20 m acima do solo, sem caixa.
 - Os critérios estão no início do `rpae_pluviais_tracado.py`.
+
+**Como o botão 3 muda os diâmetros**
+
+- Precisa do cálculo em dia: se a rede mudou, pede o botão 2.
+- Um tubo de queda com o DN errado é refeito pelos mesmos pontos, com as curvas e a redução certas. Se receber mais do que uma caleira, muda no sítio.
+- O tubo de queda nunca fica abaixo do DN da caleira. Para o aumentar, mudar o `Diâmetro` da caleira e correr 2 → 3.
+- Se alguma ligação se perder, desfaz tudo.
+
+**Relatório (botão 5)**
+
+- Só exporta o que está no modelo. Se o cálculo não estiver em dia, pede o botão 2.
+- Os pés que contam como coletor vão nas últimas colunas dos tubos de queda. A folha RNP só aparece se houver.
+- Grava na pasta dos pluviais do projeto (`SR - Esgoto Pluvial`, em `PH-Aguas e Esgotos`); se não existir, pergunta onde.
 
 **O que o modelo precisa**
 
@@ -385,7 +400,7 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 
 **Contas** (Vítor Pedroso, cap. IV, e DR 23/95)
 
-- Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, preencher em *Project Information* (parâmetros no `IDL_SHARED_PARAMETERS.txt`) `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
+- Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, usar o botão `Dados do Projeto` ou preencher em *Project Information* (parâmetros no `IDL_SHARED_PARAMETERS.txt`) `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
 - Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
 - Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` é o diâmetro que as contas pedem.
 - Pé do tubo de queda: com mais de 10 x DN, da prumada à face da caixa, conta como coletor. Leva DN110 no mínimo (o regulamento pede 100, que não há em PVC) e nunca menos do que o tubo de queda. O botão 2 calcula-o como coletor.
@@ -395,6 +410,12 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 **Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado. Só o 1-Traçado a lê, para passar por baixo dela.
 
 Os critérios estão no início do `rpae_pluviais.py`; os nomes, no início do `pluviais.py`.
+
+## Dados do projeto (botão `Dados do Projeto`)
+
+Uma janela para preencher os dados do projeto e do cliente, os campos do Revit para os carimbos, a cota e a pressão de abastecimento e os três dados dos pluviais. Ficam em *Project Information*, onde também se podem mudar à mão. Só grava o que mudou. Um parâmetro que falte no modelo aparece como "não existe neste modelo".
+
+Os campos estão na lista `GRUPOS`, no início do `dados_projeto.py`.
 
 ## Nuvem de pontos (painel `WIP`, botão `Nuvem de Pontos`)
 
@@ -427,8 +448,9 @@ Os critérios estão no início do `nuvem_detecao.py`, que não depende do Revit
 
 | Ficheiro | Conteúdo |
 |---|---|
-| `pluviais.py`, `pluviais_marcas.py`, `pluviais_calculo.py`, `pluviais_criar.py` | Pluviais: leitura do modelo, marcas da rede, cálculo e criação de caixas e tubos |
-| `rpae_pluviais.py`, `rpae_pluviais_tracado.py` | Pluviais, sem Revit: regras e fórmulas, e traçado |
+| `pluviais.py`, `pluviais_marcas.py`, `pluviais_calculo.py`, `pluviais_criar.py`, `pluviais_diametros.py`, `pluviais_relatorio.py` | Pluviais: leitura do modelo, marcas da rede, cálculo, criação de caixas e tubos, diâmetros e leitura para o Excel |
+| `rpae_pluviais.py`, `rpae_pluviais_tracado.py`, `rpae_pluviais_relatorio.py` | Pluviais, sem Revit: regras e fórmulas, traçado e Excel |
+| `dados_projeto.py` | Janela dos dados do projeto |
 | `classes.py` | Classes comuns: `Pipes`, `WaterPipes` (águas), `SewagePipes` (esgotos), etc. |
 | `rpae.py` | Fórmulas de cálculo, sem dependência do Revit |
 | `RPAE.Panel/Aguas.pulldown/` | Um botão por pasta |

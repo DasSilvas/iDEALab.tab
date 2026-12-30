@@ -69,26 +69,26 @@ def falhas(tipo, e):
     return r
 
 
-def escrever(caminho, dados):
+class Livro(object):
 
-    """
-    dados: {"RNI", "TQ" ou "COL": [dict(nome, afluentes, qa, qcal, ...)]},
-    com afluentes = [dict(nome, sala, q)].
-    """
+    """Um Excel com uma tabela por folha, com o aspeto do gabinete."""
 
-    livro = xlsxwriter.Workbook(caminho)
-    titulo = livro.add_format({
-        "bold": True, "align": "center", "valign": "vcenter",
-        "bg_color": "#0a5e55", "border": 1, "font_color": "#ffffff"})
-    cabecalho = livro.add_format({
-        "bold": True, "bg_color": "#08544c", "border": 1, "align": "center",
-        "font_color": "#ffffff", "rotation": 90, "text_wrap": True})
-    nota = livro.add_format({"italic": True, "font_color": "#595959"})
-    formatos = {}
+    def __init__(self, caminho):
+        self.livro = livro = xlsxwriter.Workbook(caminho)
+        self.titulo = livro.add_format({
+            "bold": True, "align": "center", "valign": "vcenter",
+            "bg_color": "#0a5e55", "border": 1, "font_color": "#ffffff"})
+        self.cabecalho = livro.add_format({
+            "bold": True, "bg_color": "#08544c", "border": 1,
+            "align": "center", "font_color": "#ffffff", "rotation": 90,
+            "text_wrap": True})
+        self.nota = livro.add_format({"italic": True,
+                                      "font_color": "#595959"})
+        self.formatos = {}
 
-    def formato(numero, negrito=False, mau=False):
+    def formato(self, numero, negrito=False, mau=False):
         k = (numero, negrito, mau)
-        if k not in formatos:
+        if k not in self.formatos:
             f = {"border": 1, "valign": "vcenter", "align": "center"}
             if numero:
                 f["num_format"] = numero
@@ -96,33 +96,40 @@ def escrever(caminho, dados):
                 f["bold"] = True
             if mau:
                 f.update({"bg_color": "#ffc7ce", "font_color": "#9c0006"})
-            formatos[k] = livro.add_format(f)
-        return formatos[k]
+            self.formatos[k] = self.livro.add_format(f)
+        return self.formatos[k]
 
-    for tipo, nome, texto, resultados in FOLHAS:
-
-        folha = livro.add_worksheet(nome)
-        colunas = [("Elemento", "nome", None)] + ENTRADAS + resultados
-        folha.merge_range(0, 0, 0, len(colunas) - 1, texto, titulo)
+    def tabela(self, nome, texto, resultados, elementos, falhas, notas,
+               entradas=(), largas=()):
+        """
+        elementos: [dict(nome, ..., afluentes=[dict])], com uma linha por
+        afluente se houver entradas; falhas(e) -> {coluna: explicação}
+        largas: colunas de texto dos resultados
+        """
+        folha, formato = self.livro.add_worksheet(nome), self.formato
+        entradas = list(entradas)
+        colunas = [("Elemento", "nome", None)] + entradas + resultados
+        folha.merge_range(0, 0, 0, len(colunas) - 1, texto, self.titulo)
 
         for c, x in enumerate(colunas):
-            folha.write(1, c, x[0], cabecalho)
+            folha.write(1, c, x[0], self.cabecalho)
         folha.set_row(1, 100)
 
         linha = 2
 
-        for e in dados.get(tipo, []):
+        for e in elementos:
 
-            seus = e["afluentes"] or [{"nome": "-", "sala": "", "q": ""}]
+            seus = (e.get("afluentes") if entradas else None) or [
+                {"nome": "-", "sala": "", "q": ""}]
             ultima = linha + len(seus) - 1
 
             for n, a in enumerate(seus):
-                for c, (t, chave, numero) in enumerate(ENTRADAS):
+                for c, (t, chave, numero) in enumerate(entradas):
                     folha.write(linha + n, c + 1, a[chave], formato(numero))
 
-            maus = falhas(tipo, e)
+            maus = falhas(e)
             fixas = [(0, e["nome"], formato(None, True))]
-            fixas += [(c + 1 + len(ENTRADAS), e[chave],
+            fixas += [(c + 1 + len(entradas), e[chave],
                        formato(numero, mau=chave in maus))
                       for c, (t, chave, numero) in enumerate(resultados)]
 
@@ -134,17 +141,41 @@ def escrever(caminho, dados):
 
             linha = ultima + 1
 
-        folha.write(linha + 1, 0, NOTAS[tipo], nota)
-        afluentes = [a for e in dados.get(tipo, []) for a in e["afluentes"]]
+        for n, x in enumerate([notas] if not isinstance(
+                notas, (list, tuple)) else notas):
+            folha.write(linha + 1 + n, 0, x, self.nota)
         folha.set_column(0, 0, 10)
-        for c, chave in ((1, "nome"), (2, "sala")):
-            folha.set_column(c, c, max(
-                [14] + [len(a[chave]) + 2 for a in afluentes]))
-        folha.set_column(3, len(colunas) - 1, 9)
+        textos = [k for k in entradas if k[2] is None]
+        for c, (t, chave, numero) in enumerate(entradas):
+            if numero is None:
+                folha.set_column(c + 1, c + 1, max(
+                    [14] + [len(a[chave]) + 2 for e in elementos
+                            for a in e["afluentes"]]))
+        folha.set_column(len(textos) + 1, len(colunas) - 1, 9)
+        for c, x in enumerate(colunas):
+            if x[1] in largas:
+                folha.set_column(c, c, max([14] + [
+                    len(e[x[1]]) + 2 for e in elementos]))
         folha.freeze_panes(2, 1)
         folha.set_landscape()
         folha.set_paper(9)
         folha.fit_to_pages(1, 0)
         folha.repeat_rows(0, 1)
 
-    livro.close()
+    def fechar(self):
+        self.livro.close()
+
+
+def escrever(caminho, dados):
+
+    """
+    dados: {"RNI", "TQ" ou "COL": [dict(nome, afluentes, qa, qcal, ...)]},
+    com afluentes = [dict(nome, sala, q)].
+    """
+
+    livro = Livro(caminho)
+    for tipo, nome, texto, resultados in FOLHAS:
+        livro.tabela(nome, texto, resultados, dados.get(tipo, []),
+                     lambda e, tipo=tipo: falhas(tipo, e), NOTAS[tipo],
+                     ENTRADAS)
+    livro.fechar()
