@@ -28,6 +28,8 @@ LAMINA = 0.7             # altura de água na caleira (art. 227.º)
 
 DN_MIN_TQ = 90           # critério do gabinete; o regulamento pede 50
 DN_MIN_COLETOR = 125     # critério do gabinete; o regulamento pede 100
+DN_MIN_PE = 110         # pé que conta como coletor: o do regulamento (100)
+DIAMETROS_PE = 10       # quantos DN do tubo de queda até contar como coletor
 DN_MIN_RNI = 50          # art. 215.º, com ralo de pinha
 
 INCLINACAO = 0.02        # pretendida nos coletores

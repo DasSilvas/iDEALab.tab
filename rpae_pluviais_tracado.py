@@ -325,7 +325,8 @@ def segmentos(pontos, pai, cota, quedas, dns=None):
         c = q["caixa"]
         z = cota[c]["soleira"] + EIXO
         r.append((i, q["ponto"] + (z + regras.INCLINACAO * distancia(
-            q["ponto"], pontos[c]),), pontos[c] + (z,), q["dn"] / 2000.0))
+            q["ponto"], pontos[c]),), pontos[c] + (z,),
+                  q.get("dn_pe", q["dn"]) / 2000.0))
     return r
 
 
@@ -477,7 +478,8 @@ def dimensionar(pai, ordem, cota, quedas, cheia, saida_i=None):
     for x in quedas.values():
         q[x["caixa"]] += x["q"]
     dn = dict([(c, max([regras.DN_MIN_COLETOR] + [
-        x["dn"] for x in quedas.values() if x["caixa"] == c])) for c in pai])
+        x.get("dn_pe", x["dn"]) for x in quedas.values()
+        if x["caixa"] == c])) for c in pai])
     for c in reversed(ordem):
         i = cota[c]["inclinacao"]
         if i is None:
@@ -499,6 +501,17 @@ def dn_queda(q, limite, minimo=regras.DN_MIN_TQ):
                 q, rpae_esgotos.D_INTERIOR[dn]) <= limite:
             return dn
     return 160
+
+
+def dn_pe(q, dn, comprimento, cheia=False):
+    """
+    DN do pé, do tubo de queda à caixa. Com mais de 10 x DN conta como
+    coletor, com o mínimo do regulamento, e nunca é menor do que o tubo.
+    """
+    if comprimento <= regras.DIAMETROS_PE * dn / 1000.0:
+        return dn
+    return max(dn, regras.DN_MIN_PE,
+               rpae.d_pvc(regras.d_cal(q, regras.INCLINACAO, cheia)))
 
 
 def tracar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
@@ -563,9 +576,11 @@ def _tentar(fixas, raiz, saida_raiz, tampa_de, altura_raiz, quedas, terreno,
         c = q["caixa"] = terreno.destino(q["ponto"], LIMITE_PE, pontos,
                                          saidas)[1]
         q["sob"] = terreno.por_baixo(q["ponto"], pontos[c])
+        q["dn_pe"] = dn_pe(q["q"], q["dn"], distancia(
+            q["ponto"], pontos[c]) - proposta.CAIXA_PEQUENA, cheia)
         if q["sob"] > 0.6:
             # O pé vai por baixo da laje: a caixa tem de ser funda
-            z = (piso0 - LAJE - SOB_LAJE - q["dn"] / 2000.0
+            z = (piso0 - LAJE - SOB_LAJE - q["dn_pe"] / 2000.0
                  - regras.INCLINACAO * distancia(q["ponto"], pontos[c]))
             minimos[c] = max(minimos.get(c, ALTURA_MIN),
                              math.ceil((tampas[c] - z + EIXO) / PASSO - 1e-6)

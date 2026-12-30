@@ -233,6 +233,7 @@ def propor():
         for q in r["quedas"].values():
             x = q["x"]
             x["caixa"], x["rede"] = q["caixa"], r
+            x["dn_pe"] = q["dn_pe"]
             verificar_descida(casa, x, r["cotas"][q["caixa"]]["soleira"],
                               pisos)
             d = distancia(q["ponto"], r["pontos"][q["caixa"]])
@@ -324,8 +325,10 @@ def escrever(d):
                   x["marca"], x["area"].Number, x["m2"], x["q"], x["dn"],
                   x["agua"] * 1000, x["limite"] * 1000,
                   "direto ao terreno" if x["direto"] else "para {}, a {:.2f} "
-                  "m".format(x["rede"]["marca"][x["caixa"]], distancia(
-                      x["ponto"], x["rede"]["pontos"][x["caixa"]]))))
+                  "m{}".format(x["rede"]["marca"][x["caixa"]], distancia(
+                      x["ponto"], x["rede"]["pontos"][x["caixa"]]),
+                      ", com o pé em DN{}".format(x["dn_pe"])
+                      if x["dn_pe"] != x["dn"] else "")))
 
     print("")
     print("CAIXAS E COLETORES, de montante para jusante")
@@ -394,7 +397,7 @@ def criar(d):
         def um():
             obra.queda(x["e"], x["inicio"], x["dn"], x["marca"],
                        None if x["direto"] else caixas[x["caixa"]],
-                       x.get("fim", ()))
+                       x.get("fim", ()), x.get("dn_pe"))
         if obra.tentar("{} (área {})".format(x["marca"], x["area"].Number),
                        um):
             plu.dar_nome(x["area"], x["marca"])

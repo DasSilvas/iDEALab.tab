@@ -58,6 +58,39 @@ def interior(tubo):
         BuiltInParameter.RBS_PIPE_INNER_DIAM_PARAM).AsDouble() * 304.8
 
 
+def deitado(tubo):
+
+    """
+    (metros em planta a partir da prumada, DN dela) de um troço quase
+    horizontal de um tubo de queda; None se for a prumo ou a 45°.
+    """
+
+    if esg.a_prumo(tubo) or esg.e_queda(tubo):
+        return None
+
+    o = [c.Origin for c in esg.conectores(tubo)]
+    # Os tubos a prumo ao lado, passando pela diagonal do pé
+    prumos = []
+    for t in esg.tubos_ligados(tubo):
+        if not esg.a_prumo(t) and esg.e_queda(t):
+            prumos += [x for x in esg.tubos_ligados(t) if esg.a_prumo(x)]
+        elif esg.a_prumo(t):
+            prumos.append(t)
+
+    def planta(a, b):
+        return ((a.X - b.X) ** 2 + (a.Y - b.Y) ** 2) ** 0.5 * plu.PE
+
+    longe = max([planta(o[0], o[1])] + [
+        planta(p, esg.conectores(t)[0].Origin) for t in prumos for p in o])
+    # A redução para o pé fica a prumo: o DN é o de cima
+    cima = [t for p in prumos for t in [p] + [
+        x for x in esg.tubos_ligados(p) if esg.a_prumo(x)]]
+    dn = min([round(t.Diameter * 304.8) for t in cima]
+             or [round(tubo.Diameter * 304.8)])
+    # O pé entra 5 cm na caixa
+    return longe - 0.05, int(dn)
+
+
 def calcular_tubos(tubos, marcas, caleiras, cheia, avisos):
 
     # A água que cada tubo de queda pode ter por cima: a menor das caleiras
@@ -82,7 +115,15 @@ def calcular_tubos(tubos, marcas, caleiras, cheia, avisos):
             escrever(t, {})
             continue
 
-        if tipo == "TQ":
+        pe = deitado(t) if tipo == "TQ" else None
+        if pe and pe[0] > regras.DIAMETROS_PE * pe[1] / 1000.0 + 0.01:
+            # Com mais de 10 x DN, conta como coletor
+            dn = max(pe[1], regras.DN_MIN_PE)
+            if round(t.Diameter * 304.8) < dn:
+                avisos.append("{}: {:.1f} m quase na horizontal, conta como "
+                              "coletor e precisa de DN{}".format(
+                                  nome, pe[0], dn))
+        elif tipo == "TQ":
             escrever(t, {"Qcal": q, "Dcal": regras.d_cal_tq(
                 q, limites.get(esg.troco(t), 0.025))})
             continue

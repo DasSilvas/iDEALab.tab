@@ -387,7 +387,8 @@ Os critérios estão no início do `rpae_esgotos.py` e do `rpae_proposta.py`; os
 - Região A, 10 anos, 5 minutos e meia secção. Para mudar num projeto, preencher em *Project Information* (parâmetros no `IDL_SHARED_PARAMETERS.txt`) `Pluvial Regiao` (A, B ou C), `Pluvial Retorno` (anos) ou `Pluvial Seccao Cheia` (Sim/Não).
 - Caleira: água até 7/10 da altura. A área é cortada na posição da família, e conta o lado que traz mais água.
 - Tubo de queda: DN90 no mínimo. `Altura Água` é a que se forma por cima da boca, com entrada cónica; não pode passar dos 7/10 da caleira. `Dcal` é o diâmetro que as contas pedem.
-- Coletores: DN125 no mínimo, Ks 100, 1 a 4%.
+- Pé do tubo de queda: com mais de 10 x DN, da prumada à face da caixa, conta como coletor. Leva DN110 no mínimo (o regulamento pede 100, que não há em PVC) e nunca menos do que o tubo de queda. O botão 2 calcula-o como coletor.
+- Coletores que saem das caixas: DN125 no mínimo, Ks 100, 1 a 4%.
 
 **Os botões dos esgotos ignoram a rede pluvial:** as famílias com nome começado por `EP ` e as caixas com `Pluvial` ligado. Só o 1-Traçado a lê, para passar por baixo dela.
 

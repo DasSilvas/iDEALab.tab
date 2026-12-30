@@ -17,6 +17,7 @@ import rpae_esgotos
 import rpae_pluviais as regras
 
 PE = esg.PE
+MUDA_DN = 0.35           # da primeira curva do pé à redução, a prumo
 por = criador.por
 distancia = rpae_esgotos.distancia
 
@@ -136,10 +137,12 @@ class Criador(object):
         por(t, "Colector", 1)
         return t
 
-    def queda(self, caleira, inicio, dn, marca, caixa=None, fim=()):
+    def queda(self, caleira, inicio, dn, marca, caixa=None, fim=(),
+              dn_pe=None):
         """
         inicio: pontos da caleira até à prumada; depois, o pé até à caixa ou
-        os pontos do fim, na descarga direta.
+        os pontos do fim, na descarga direta. dn_pe: o do pé, se for maior;
+        muda a prumo, por cima das curvas.
         """
         c = esg.conector_esgoto(caleira)
         if c.IsConnected:
@@ -148,7 +151,12 @@ class Criador(object):
             fim = criador.pe_de_tubo(
                 inicio[-1], metros(caixa.Location.Point), face(caixa),
                 eixo(caixa), regras.INCLINACAO, 0.17)[1:]
-        tubos = self.rede.cadeia(list(inicio) + list(fim), dn)
+        pontos, dns = list(inicio) + list(fim), None
+        if dn_pe and dn_pe != dn:
+            muda = fim[0][:2] + (fim[0][2] + MUDA_DN,)
+            pontos = list(inicio) + [muda] + list(fim)
+            dns = [dn] * len(inicio) + [dn_pe] * len(fim)
+        tubos = self.rede.cadeia(pontos, dn, dns)
         self.rede.ligar_aparelho(esg.conector_esgoto(caleira), tubos[0])
         for t in tubos:
             por(t, "Troço", marca)
