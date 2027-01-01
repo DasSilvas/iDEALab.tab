@@ -14,6 +14,9 @@ import rpae_esgotos as regras
 
 PE = esg.PE
 TIPO_TUBO = "PVC"
+# Primeira curva à saída de um aparelho na parede: a da Plimat tem uma boca
+# que fica de fora. Sem esta família no modelo, usa-se a da Plimat.
+CURVA_SAIDA = "M_Elbow - Generic"
 
 
 def por_nome(doc, classe, nome):
@@ -65,6 +68,15 @@ class Rede(object):
         self.sistema = por_nome(doc, PipingSystemType, sistema)
         self.feitos = []        # (tubo, sentido) para conferir
         self.desvios = []       # acertos de posição dos tês (m)
+        self.saidas = []        # conectores dos aparelhos na parede (m)
+        self.curva_saida = self._curva_saida()
+
+    def _curva_saida(self):
+        for s in FilteredElementCollector(self.doc).OfClass(
+                FamilySymbol).OfCategory(BuiltInCategory.OST_PipeFitting):
+            if s.Family.Name == CURVA_SAIDA:
+                return s
+        return None
 
     def tubo(self, a, b, dn):
         t = Pipe.Create(self.doc, self.sistema.Id, self.tipo.Id,
@@ -120,9 +132,27 @@ class Rede(object):
             else:
                 f = self.doc.Create.NewElbowFitting(a, b)
                 if n == 0 and curto:
-                    self._lado_curto(f, tubos[0], limpos[0], p)
+                    self._a_saida(f, tubos[0], limpos[0], p)
         self.doc.Regenerate()
         return tubos
+
+    def _a_saida(self, curva, toco, inicio, p):
+        """
+        Encostada a um aparelho na parede, a curva é a genérica, que não
+        tem boca. Nos outros casos, a da Plimat virada para o lado curto.
+        """
+        aparelho = [1 for s in self.saidas
+                    if xyz(s).DistanceTo(xyz(inicio)) * PE < 0.005]
+        # Virar primeiro: com o lado comprido não cabe, e a troca desligava-a
+        self._lado_curto(curva, toco, inicio, p)
+        if not aparelho or self.curva_saida is None:
+            return
+        if not self.curva_saida.IsActive:
+            self.curva_saida.Activate()
+        curva.ChangeTypeId(self.curva_saida.Id)
+        self.doc.Regenerate()
+        if [c for c in esg.conectores(curva) if not c.IsConnected]:
+            raise Exception("a curva genérica não ligou à saída do aparelho")
 
     def _lado_curto(self, curva, toco, inicio, p):
         """

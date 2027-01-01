@@ -2393,6 +2393,8 @@ def criar(d):
         raise Exception("Com CAIXA_TESTE só se pode ver.")
 
     rede = criador.Rede(doc)
+    rede.saidas = [a["toco"] for g in (d["baixo"], d["cima"])
+                   for a in g.values() if a["toco"]]
     antes_disto = tubos_e_caixas()
     caixas = dict(d["elementos"])
     com_saida = set([c for c in caixas

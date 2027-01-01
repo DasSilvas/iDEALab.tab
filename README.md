@@ -330,6 +330,7 @@ Para anular um script, usar Ctrl+Z no Revit.
 - Bocas de limpeza: em cada RNI, uma na ponta a montante e uma em cada mudança de direção. A curva dá lugar a uma forquilha a 45° com tampão, alinhada com o troço a jusante. Se não houver espaço, o script diz.
 - Altura para o teto falso: por compartimento, a parte de baixo do tubo mais baixo e, se houver teto no link, se cabe.
 - Todos os ramais entram no tubo de queda a descer a 45°. As distâncias entre peças são as medidas da Plimat (`FORQUILHAS`, `CURVA_45` e `CURVA_90` no `rpae_esgotos.py`).
+- Aparelhos com saída na parede: se o tubo descer logo atrás, a primeira curva é a `M_Elbow - Generic`, porque a boca da Plimat ficava de fora. Nas quantidades, conta como uma curva de 90° do mesmo DN. Sem essa família no modelo, usa a da Plimat.
 - Não se usa DN63, porque não há acessórios: passa a DN75. Os diâmetros interiores são os da Série B (EN 1329), com parede de 3,0 a 3,2 mm; o tipo de tubo do modelo deve ter esse segmento.
 - Caixas: a inclinação é a do tubo, de face a face, e não a distância entre centros. Se os degraus de 5 cm a fizerem passar de 4%, aceita-se menos de 2%, nunca menos de 1%.
 - Caixas: fora da casa, a 10 x DN no máximo do tubo de queda, com entradas a 90° ou mais e troços retos até 15 m. Procuram-se até 3 m de cada fachada e no prolongamento dessa faixa até à caixa de ramal. Os coletores vão de preferência paralelos às fachadas e afastados da casa; só o último troço pode ir enviesado. Os pesos estão no início do `rpae_proposta.py`.
